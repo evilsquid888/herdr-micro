@@ -35,7 +35,7 @@ test('one layer changes, taking the dictation key along, and nothing else does',
   const herdr = after.profiles[1].layers[1];
   assert.equal(herdr.name, 'Herdr');
   assert.deepEqual(herdr.layout.keymap[0], ['KV_OAI_AG00', 'KV_OAI_AG01']);
-  assert.deepEqual(herdr.layout.keymap[3], ['KA_A0', 'KC_ENT', 'KV_OAI_ACT12']);
+  assert.deepEqual(herdr.layout.keymap[3], ['KA_A0', 'KC_ESC', 'KV_OAI_ACT12']);
   assert.deepEqual(herdr.layout.encoders, [['KV_OAI_ENC_CW', 'KV_OAI_ENC_CC', 'KV_OAI_ENC_CLK']]);
 
   after.profiles[1].layers[1] = before.profiles[1]!.layers[1];
@@ -50,7 +50,11 @@ test('running it twice changes nothing the second time', () => {
 
 test('bindings that would be lost are named', () => {
   const { replaces } = withHerdrLayer(JSON.stringify(doc()), 0);
-  assert.deepEqual(replaces, ['KC_A', 'KC_B', 'KC_M'], 'but not the wide key, which is kept');
+  assert.deepEqual(
+    replaces,
+    ['KC_A', 'KC_B', 'KC_ENT', 'KC_M'],
+    'but not dictation, which is kept',
+  );
 });
 
 test('a layer or a file that is not there is refused', () => {

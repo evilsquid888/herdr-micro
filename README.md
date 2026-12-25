@@ -1,93 +1,114 @@
 # herdr-micro for herdr-core
 
-Agent status lights and controls for the [Herdr](https://herdr.dev) desktop app
-on a Work Louder Creator Micro 2 Pro.
+Turns a Work Louder Creator Micro 2 Pro into a control pad for the
+[Herdr](https://herdr.dev) desktop app: see which coding agents are working,
+finished or waiting for you, and jump to them with one key.
 
-A fork of [jkirkpatrick24/herdr-micro](https://github.com/jkirkpatrick24/herdr-micro),
-which does this for the original terminal Herdr. This one speaks to herdr-core
-(`hc`) and the desktop app instead, so agents on every machine you have added
-with `hc machine add` get a key too. Tested on Windows 11 with hc 0.1.23. macOS
-should work and is not tested yet.
+It covers every machine Herdr is connected to, so an agent on a server gets a
+key just like one on your own PC.
 
-## Layout
+| | Status |
+| --- | --- |
+| Windows 11 | Works, tested with a real pad and hc 0.1.23 |
+| macOS | Should work, not tested yet |
+| Linux | Unit tests only |
+
+## What the pad does
 
 ```
    ┌───────┬───────┬───────┬───────┐
-   │   ◎   │ AG01  │ AG00  │   ✛   │     ◎  dial      ✛  joystick
+   │ dial  │ AG01  │ AG00  │ stick │
    ├───────┼───────┼───────┼───────┤
-   │ AG02  │ AG03  │ AG04  │ AG05  │
+   │ AG02  │ AG03  │ AG04  │ AG05  │   agents
    ├───────┼───────┼───────┼───────┤
-   │ ACT06 │ ACT07 │ ACT08 │ ACT09 │
-   ├───────┴───────┼───────┴───────┤
-   │  ACT10 ACT11  │     ACT12     │
-   └───────────────┴───────────────┘
+   │ ACT06 │ ACT07 │ ACT08 │ ACT09 │   who is waiting, Esc, previous tab, next tab
+   ├───────┴┬──────┴─┬─────┴───────┤
+   │ ACT10  │ ACT11  │    ACT12    │   dictation, Esc, Enter
+   └────────┴────────┴─────────────┘
 ```
 
 | Key | Does |
 | --- | --- |
-| `AG00`-`AG05` | Show an agent's status; press to jump to it |
-| `ACT06` | Jump to an agent that needs you or has finished; again for the next |
-| `ACT07` | Esc |
-| `ACT08` / `ACT09` | Previous / next tab |
-| `ACT10` / `ACT11` | Whatever your first layer has on the wide key, such as dictation |
-| `ACT12` | Enter |
-| Dial | Turn to move through spaces or agents; click to change which |
-| Joystick | Move between the panes of a split tab |
+| `AG00`-`AG05` | Shows an agent's status; press to jump to it |
+| `ACT06` | Jumps to an agent that needs you or has finished; press again for the next |
+| `ACT07` | Esc, to the agent you are looking at in Herdr |
+| `ACT08` / `ACT09` | Previous / next tab, in every dial mode |
+| `ACT10` | Your dictation shortcut, copied from the same key on the pad's layer 1 |
+| `ACT11` | Esc, to whatever app is in front |
+| `ACT12` | Enter, to the agent you are looking at in Herdr |
 
-| Key light | Meaning |
+### Key lights
+
+| Light | The agent |
 | --- | --- |
-| Amber, steady | Needs you: blocked, or stopped on an error |
-| Blue, breathing | Working |
-| Green, steady | Finished, and you have not looked yet |
-| Dim white | Idle |
-| Off | No agent |
+| Amber | Needs you: it is blocked or stopped on an error |
+| Blue, breathing | Is working |
+| Green | Has finished, and you have not looked yet |
+| Dim white | Is idle |
+| Off | No agent on this key |
 
-These are the statuses the Herdr app shows, by the same rule.
+With more than six agents, the ones that need you come first, then pinned,
+working, finished and idle ones. An agent that keeps its key never moves to
+another. A sub-agent gets a key only while it needs you.
 
-With more than six agents, keys go to the ones that need you, then pinned,
-working, finished and idle ones, most recent first. An agent that keeps its key
-never moves to another. A sub-agent gets a key only while it needs you.
+### Dial and joystick
+
+Press the dial down to change mode. The glow around the pad shows which one.
+
+| Glow | Turn the dial | Tilt the joystick |
+| --- | --- | --- |
+| Green (`workspaces`) | Move between spaces | Move between the panes of a split tab |
+| Blue (`agents`) | Move between agents | Move between the panes of a split tab |
+| Orange or brown (`harness`) | Page up / page down | Arrow keys, to the agent |
 
 ## Set up
 
-Needs Node 22 or later, Herdr, and the pad on USB. **Close the Work Louder Input
-app first**, and keep it closed while this runs: two programs driving the pad
-garble each other.
+You need Node 22 or later, the Herdr app, and the pad on USB. **Quit the Work
+Louder Input app first and keep it closed**, tray icon included: it and this
+would fight over the lights.
 
 ```sh
+git clone -b herdr-core https://github.com/evilsquid888/herdr-micro
+cd herdr-micro
 npm ci --ignore-scripts
 npm run build
 npm run setup              # shows what would change on the pad
-npm run setup -- --write   # does it
-npm start
+npm run setup -- --write   # changes it
+npm start                  # runs until you stop it
 ```
 
-`setup` puts the Herdr layer on layer 2 (`--layer N` for another) and touches
-nothing else. It refuses to replace a layer that has keys on it unless given
-`--force`, saves a backup under `~/.local/state/herdr-micro/keymap-backups`, and
-reads the result back. `npm run setup -- --restore <backup> --write` undoes it.
-The pad has to be on that layer: on any other, every key stays dark while this
-runs.
+`setup` changes one layer, layer 2 unless you add `--layer N`. It will not
+replace keys already on that layer unless you add `--force`. It saves a backup
+under `~/.local/state/herdr-micro/keymap-backups` first and prints the path. To
+undo it:
 
-## Working inside one agent
+```sh
+npm run setup -- --restore <backup> --write
+```
 
-Click the dial round to its third mode, `harness`, to drive the agent you are
-looking at. The glow turns orange for Claude Code.
+## If something is wrong
 
-| Control | Does |
-| --- | --- |
-| Dial | Page up / page down |
-| Joystick | Arrow keys |
-| `ACT12` | Enter |
+- **Every key is dark.** The pad is on another layer, or `npm start` is not
+  running.
+- **The lights flicker or show the wrong thing.** The Input app is probably
+  running.
+- **`Creator Micro unavailable` on macOS.** Allow your terminal under Privacy &
+  Security > Input Monitoring.
+- **`Creator Micro unavailable` on Linux.** Add this to
+  `/etc/udev/rules.d/70-herdr-micro.rules`, run
+  `sudo udevadm control --reload-rules && sudo udevadm trigger`, and replug:
 
-Everything else, the tab keys included, works as in the other modes. Click the
-dial again to leave.
+  ```
+  KERNEL=="hidraw*", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="8298", TAG+="uaccess"
+  ```
 
-## Configuration
+- **It cannot find Herdr.** Set `HERDR_MICRO_HC` and `HERDR_MICRO_APP` to the
+  full paths of `hc` and `herdr-app`.
 
-Optional TOML configuration lives at `~/.config/herdr-micro/config.toml`. Every
-key is optional; a missing or malformed value is logged and falls back to the
-default rather than rejecting the rest of the file. These are the defaults:
+## Settings
+
+Optional, in `~/.config/herdr-micro/config.toml`. Leave out anything you do not
+want to change. Restart to apply. These are the defaults:
 
 ```toml
 [colors]
@@ -134,71 +155,64 @@ active = "#8A6A4F"
 enabled = true
 ```
 
-- **Colours** are `#rrggbb`. There is no key for `unknown` on purpose -- it
-  borrows idle's, as described under [Layout](#layout).
-- **`[underglow.dial]`** is one colour per dial mode. `#000000` is off rather
-  than a shade, so a mode can still be given no ring at all.
-- **`[underglow] brightness`** is `0` to `1` and applies to every mode.
-- **`[underglow] color`** is unset by default. Setting it holds that one colour
-  in every mode and gives up the indicator, leaving nothing to show which mode
-  the dial is in -- so set it only if you would rather the pad glowed one
-  colour than read the dial.
-- **`dial_mode_order`** is the modes to cycle through, in order, with no
-  repeats. It does not have to name them all -- omitting one is how you drop a
-  mode you never use. The first entry is the mode at startup.
-- **`raise_window`** brings the Herdr window forward when an agent key is
-  pressed.
-- **Button actions**: `attention`, `escape`, `tab-prev`, `tab-next`, `enter`,
-  `none`. The agent keys are fixed. `ACT10`/`ACT11` type
-  whatever the pad's layer gives them, so binding them here does nothing.
-- **Joystick actions**: `pane` or `none`.
-- **`[harness] enabled`** turns the second layer off entirely: the layer is
-  never constructed, and `harness` is dropped from `dial_mode_order` so the
-  dial has no detent that does nothing. Scrolling goes with it -- it is a
-  control of that layer.
-- **`[harness] scroll_steps`** is pages per dial detent, 1–12. Scrolling sends
-  Page Up/Page Down to the focused terminal, so what scrolls is up to the
-  program in it.
-- **`[harness.underglow]`** is the ring while the layer is up. `active` is the
-  fallback for a harness with no colour of its own, and what shows during the
-  round trip before the harness is known; a recognised harness overrides it.
-  Brightness comes from `[underglow] brightness`, and a static
-  `[underglow] color` still wins over all of it.
+- **Key actions** are `attention`, `escape`, `tab-prev`, `tab-next`, `enter` and
+  `none`. `ACT10` and `ACT11` are typed by the pad itself, so setting them here
+  does nothing.
+- **Joystick directions** are `pane` or `none`. In `harness` mode it is always
+  the arrow keys.
+- **`dial_mode_order`** lists the modes to cycle through. Leave one out to drop
+  it. The first is the one it starts in.
+- **`raise_window`** brings Herdr to the front when you press an agent key.
+- **`[underglow] color`**, unset by default, keeps one glow colour in every mode.
+- **`[harness] enabled = false`** removes the third mode. `scroll_steps` is pages
+  per notch, 1 to 12.
+- **`[harness.underglow] active`** is the glow for agents other than Claude Code,
+  which is always orange.
 
-## Environment
+## Privacy
 
-`hc` and `herdr-app` are looked for in their install folders and then on `PATH`.
-`HERDR_MICRO_HC` and `HERDR_MICRO_APP` name them outright.
+It listens on no network port, contacts nothing itself and uses no shell. It
+runs two programs, `hc` and `herdr-app`, and talks to the pad over USB.
 
-## Metrics
+A log of status changes (terminal, label, old and new status, time) is kept in
+`~/.local/state/herdr-micro/metrics.jsonl` on your computer only. Set
+`enabled = false` under `[metrics]` to turn it off.
 
-One NDJSON line per settled transition is appended to
-`~/.local/state/herdr-micro/metrics.jsonl`: pane id, label, from, to, and time
-spent in the previous state. Nothing gates on it -- it exists so "how often
-does an agent block, and for how long" is answerable later. Writes are
-fire-and-forget, and one failure disables metrics for the rest of the run.
-Set `enabled = false` under `[metrics]` to turn it off.
-
-## How it works
-
-- One `hc events --json` runs all the time. `src/hc/world.ts` folds it into
-  agents, following herdr-core's event rules and herdr-app's `herdr.seen` label.
-- `src/state/store.ts` decides who gets a key and drops repaints that change
-  nothing.
-- Presses run `herdr-app do ...` and `hc keys` / `hc send`. No shell is involved
-  and nothing listens on the network.
-
-## Tests
+## Development
 
 ```sh
-npm test                    # unit tests, nothing real needed
-npm run e2e                 # against the Herdr that is running now
-npm run e2e -- --machine box
+npm test                      # unit tests; needs no Herdr or pad
+npm run typecheck
+npm run e2e                   # against the Herdr running now; needs no pad
+npm run e2e -- --machine box  # also tries an agent on that machine
 ```
 
 `e2e` opens a space called "pad test" with fake agents, walks them through every
 state, presses the keys in software and closes the space again. Your view jumps
-around for a few seconds while it runs. It does not need the pad.
+around while it runs.
 
-`tools/hid-probe.mjs` lists the pad's HID interfaces and listens to it.
-`tools/led-probe.mjs` lights it, until the next repaint.
+| Where | What |
+| --- | --- |
+| `src/hc/world.ts` | Turns `hc events --json` into agents and their status |
+| `src/state/store.ts` | Decides which agent gets which key |
+| `src/herdr/client.ts` | Sends presses back through `herdr-app do` and `hc` |
+| `src/hardware/` | Talks to the pad |
+| `src/harness/` | The third dial mode |
+| `src/keymap.ts`, `src/setup.ts` | Puts the layer on the pad |
+
+`tools/hid-probe.mjs` lists the pad's USB interfaces and listens to it.
+`tools/led-probe.mjs` lights it until the next repaint.
+
+## Differences from the original
+
+This is a fork of
+[jkirkpatrick24/herdr-micro](https://github.com/jkirkpatrick24/herdr-micro),
+which works with the original terminal Herdr. This one:
+
+- talks to herdr-core and the desktop app, on every connected machine
+- runs on Windows
+- shows the most urgent six agents, and keeps each on its key
+- uses `ACT06` to jump to whoever is waiting, in place of the popup
+- keeps the tab keys working in every mode, so it has no `/model` key
+- makes idle keys visible, in white
+- sets up the pad itself, with a backup

@@ -9,6 +9,8 @@ const KEYS = [
   ['KV_OAI_AG02', 'KV_OAI_AG03', 'KV_OAI_AG04', 'KV_OAI_AG05'],
   ['KV_OAI_ACT06', 'KV_OAI_ACT07', 'KV_OAI_ACT08', 'KV_OAI_ACT09'],
 ];
+/** An ordinary Esc, so it also cancels dictation and works in any app. */
+const ESCAPE = 'KC_ESC';
 const ENTER = 'KV_OAI_ACT12';
 /** The keymap file's order: clockwise, counter-clockwise, press. */
 const ENCODERS = [['KV_OAI_ENC_CW', 'KV_OAI_ENC_CC', 'KV_OAI_ENC_CLK']];
@@ -22,8 +24,8 @@ export type Change = { json: string; changed: boolean; replaces: string[] };
 /**
  * `keymap.json` with one layer rebound, everything else exactly as it was.
  *
- * The wide key types your dictation shortcut, so it is copied from the first
- * layer rather than chosen here. `replaces` lists bindings that would be lost,
+ * The first key of the bottom row types your dictation shortcut, so it is
+ * copied from the first layer rather than chosen here. `replaces` lists bindings that would be lost,
  * so a caller can refuse to overwrite a layer somebody made.
  */
 export function withHerdrLayer(json: string, index: number): Change {
@@ -32,8 +34,8 @@ export function withHerdrLayer(json: string, index: number): Change {
   const layer = layers[index];
   if (!layer) throw new Error(`the pad has ${layers.length} layers, so no layer ${index + 1}`);
 
-  const wide = rowsOf(layers[0])[3]?.slice(0, 2) ?? [];
-  const keymap = [...KEYS, [wide[0] ?? 'KC_NONE', wide[1] ?? 'KC_NONE', ENTER]];
+  const dictation = rowsOf(layers[0])[3]?.[0] ?? 'KC_NONE';
+  const keymap = [...KEYS, [dictation, ESCAPE, ENTER]];
   const before = JSON.stringify(layer);
 
   const wanted = keymap.flat();
