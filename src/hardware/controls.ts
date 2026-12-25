@@ -29,6 +29,7 @@ export class PadControls {
     private readonly log: Logger,
     private readonly onModeChange: (mode: DialMode) => void,
     private readonly holdMs = HOLD_MS,
+    private readonly dictate: () => void = () => {},
   ) {
     this.mode = settings.dialModeOrder[0] ?? 'workspaces';
   }
@@ -113,6 +114,9 @@ export class PadControls {
         break;
       case 'cheat-sheet':
         void this.run('cheat sheet', this.client.toggleCheatSheet());
+        break;
+      case 'dictate':
+        this.dictate();
         break;
       case 'none':
         break;

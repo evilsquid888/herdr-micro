@@ -126,7 +126,7 @@ test('the painter writes a status row per repaint and counts it', () => {
   const { pad } = attachedPad();
   const counters: Counters = { eventsIn: 0, repaints: 0 };
   const store = new Store(silentLogger);
-  const painter = makePainter(pad, DEFAULT_CONFIG, log, counters, write);
+  const painter = makePainter([pad], DEFAULT_CONFIG, log, counters, write);
 
   store.applySeed([agent('w1:p1', 'w1', 'idle')], [workspace('w1', 'fix-auth')]);
   painter(store.view());
@@ -145,7 +145,7 @@ test('the row still prints with no pad attached, and quietly', async () => {
   const pad = new CreatorMicro(silentLogger, { hid: hid.backend, retryMs: 5 });
   pad.start();
   const counters: Counters = { eventsIn: 0, repaints: 0 };
-  const painter = makePainter(pad, DEFAULT_CONFIG, log, counters, write);
+  const painter = makePainter([pad], DEFAULT_CONFIG, log, counters, write);
 
   for (let i = 0; i < 3; i++) painter([]);
   await delay(5);
@@ -168,7 +168,7 @@ test('an attached pad is painted with the configured colours', async () => {
   store.applySeed([agent('w1:p1', 'w1', 'idle')], [workspace('w1', 'fix-auth')]);
   setStatus(store, 'w1:p1', 'blocked');
 
-  makePainter(pad, DEFAULT_CONFIG, log, { eventsIn: 0, repaints: 0 }, write)(store.view());
+  makePainter([pad], DEFAULT_CONFIG, log, { eventsIn: 0, repaints: 0 }, write)(store.view());
   await delay(5);
 
   const sent = JSON.parse(

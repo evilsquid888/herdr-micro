@@ -60,7 +60,7 @@ export function paint(update: Promise<void>, what: string, log: Logger): void {
 
 /** Renders the status row, mirroring it onto the pad whenever one is attached. */
 export function makePainter(
-  pad: CreatorMicro,
+  pads: CreatorMicro[],
   config: Config,
   log: Logger,
   counters: Counters,
@@ -71,8 +71,10 @@ export function makePainter(
     write(`${renderRow(view)}\n`);
 
     // The row on stdout is the real output; the pad is a bonus when present.
-    if (!pad.connected) return;
-    paint(pad.setThreadLighting(renderSlotLighting(view, config)), 'LED update', log);
+    for (const pad of pads) {
+      if (!pad.connected) continue;
+      paint(pad.setThreadLighting(renderSlotLighting(view, config)), 'LED update', log);
+    }
   };
 }
 
@@ -92,7 +94,7 @@ export function wirePad(
   log: Logger,
 ): void {
   pad.on('connected', () => {
-    log.info('Creator Micro ready');
+    log.info(`${pad.model.name} ready`);
 
     // A pad plugged in mid-session has dark keys until something changes, so
     // paint the current state immediately rather than waiting for an event.
@@ -104,6 +106,6 @@ export function wirePad(
       log,
     );
   });
-  pad.on('disconnected', (reason) => log.warn('Creator Micro disconnected', { reason }));
+  pad.on('disconnected', (reason) => log.warn(`${pad.model.name} disconnected`, { reason }));
   pad.on('input', (input) => controls.handle(input));
 }

@@ -3,6 +3,25 @@ import { isRecord } from '../json.js';
 
 export const VENDOR_ID = 0x303a;
 export const PRODUCT_ID = 0x8298;
+
+export type PadModel = {
+  name: string;
+  productId: number;
+  /** Its top two agent keys are the other way round from the Creator Micro's. */
+  topKeysSwapped: boolean;
+};
+
+export const CREATOR_MICRO: PadModel = {
+  name: 'Creator Micro',
+  productId: PRODUCT_ID,
+  topKeysSwapped: false,
+};
+/** Telesin's. Its layout is fixed, so every key reports and it needs no setup. */
+export const CODEX_MICRO: PadModel = {
+  name: 'Codex Micro',
+  productId: 0x8360,
+  topKeysSwapped: true,
+};
 export const USAGE_PAGE = 0xff00;
 export const REPORT_ID = 0x06;
 export const RPC_CHANNEL = 0x02;
@@ -36,6 +55,8 @@ export const EncoderKey = {
   counterclockwise: 'ENC_CC',
   button: 'ENC_BTN',
   click: 'ENC_CLK',
+  /** The Codex Micro's name for a click. */
+  plain: 'ENC',
 } as const;
 
 /** The `act` field: what happened to the key. `turn` is encoder-only. */
@@ -221,7 +242,7 @@ function parseConsumer(report: Buffer): PadInput[] {
   return action ? [{ kind: 'dial', action }] : [];
 }
 
-/** Message shape: `{"m": method, "p": params}`, with single-letter param names. */
+/** `{"m": method, "p": params}`, or the same with both names in full. */
 function parseRpcInput(line: string): PadInput | null {
   let message: unknown;
   try {
@@ -230,11 +251,13 @@ function parseRpcInput(line: string): PadInput | null {
     return null;
   }
 
-  if (!isRecord(message) || !isRecord(message.p)) return null;
+  if (!isRecord(message)) return null;
+  const method = message.m ?? message.method;
+  const params = message.p ?? message.params;
+  if (!isRecord(params)) return null;
 
-  const method = message.m;
   // a = angle, d = distance, k = key name, act = press/release/turn.
-  const { a, d, k, act } = message.p;
+  const { a, d, k, act } = params;
 
   // Joystick.
   if (method === PadMethod.radialLegacy || method === PadMethod.radial) {
@@ -254,7 +277,10 @@ function parseRpcInput(line: string): PadInput | null {
     return { kind: 'dial', action: 'counterclockwise' };
   }
 
-  if ((k === EncoderKey.button || k === EncoderKey.click) && act === PadAction.press) {
+  if (
+    (k === EncoderKey.button || k === EncoderKey.click || k === EncoderKey.plain) &&
+    act === PadAction.press
+  ) {
     return { kind: 'dial', action: 'click' };
   }
 

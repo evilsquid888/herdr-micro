@@ -4,10 +4,11 @@ import { devices, HID } from 'node-hid';
 import { type Logger, reason } from '../log.js';
 import {
   type AmbientLighting,
+  CREATOR_MICRO,
   encodeRpc,
   type PadInput,
   PadMethod,
-  PRODUCT_ID,
+  type PadModel,
   parseStandardInput,
   RpcReassembler,
   type ThreadLighting,
@@ -81,6 +82,7 @@ const RETRY_MAX_MS = 30_000;
 
 export type CreatorMicroOptions = {
   hid?: HidBackend;
+  model?: PadModel;
   /** How long to wait before re-enumerating after a miss or a drop. */
   retryMs?: number;
 };
@@ -99,7 +101,7 @@ export declare interface CreatorMicro {
   ): boolean;
 }
 
-/** Owns the Creator Micro 2 HID handle and its report-ID-6 RPC channel. */
+/** Owns one pad's HID handle and its report-ID-6 RPC channel. */
 export class CreatorMicro extends EventEmitter {
   private device: DeviceHandle | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
@@ -113,6 +115,7 @@ export class CreatorMicro extends EventEmitter {
    */
   private readonly rpc: RpcReassembler;
 
+  readonly model: PadModel;
   private readonly hid: HidBackend;
   private readonly retryMs: number;
   /**
@@ -129,6 +132,7 @@ export class CreatorMicro extends EventEmitter {
     opts: CreatorMicroOptions = {},
   ) {
     super();
+    this.model = opts.model ?? CREATOR_MICRO;
     this.hid = opts.hid ?? nodeHid;
     this.retryMs = opts.retryMs ?? RETRY_MS;
     this.retryDelay = this.retryMs;
@@ -158,7 +162,7 @@ export class CreatorMicro extends EventEmitter {
     return this.sendRpc(
       PadMethod.threadStatus,
       slots.map(({ id, color, brightness, effect, speed }) => ({
-        id,
+        id: this.model.topKeysSwapped && id < 2 ? 1 - id : id,
         c: color,
         b: brightness,
         e: effect,
@@ -192,7 +196,7 @@ export class CreatorMicro extends EventEmitter {
         .find(
           (entry) =>
             entry.vendorId === VENDOR_ID &&
-            entry.productId === PRODUCT_ID &&
+            entry.productId === this.model.productId &&
             entry.usagePage === USAGE_PAGE &&
             entry.path,
         );
@@ -215,15 +219,15 @@ export class CreatorMicro extends EventEmitter {
 
       device.on('data', (report: Buffer) => this.handleReport(report));
       device.on('error', (error: Error) => {
-        this.log.warn('Creator Micro HID error', { reason: error.message });
+        this.log.warn(`${this.model.name} HID error`, { reason: error.message });
         this.closeDevice(error.message);
         this.scheduleRetry();
       });
 
       this.emit('connected');
-      this.log.info('Creator Micro connected', { path: info.path });
+      this.log.info(`${this.model.name} connected`, { path: info.path });
     } catch (error) {
-      this.log.warn('Creator Micro unavailable', { reason: reason(error) });
+      this.log.warn(`${this.model.name} unavailable`, { reason: reason(error) });
       this.scheduleRetry();
     }
   }
@@ -253,7 +257,7 @@ export class CreatorMicro extends EventEmitter {
     } catch (error) {
       // A pad yanked from the port is already gone at OS level; closing it
       // throws and there is nothing to do about that but note it.
-      this.log.warn('Creator Micro close failed', {
+      this.log.warn(`${this.model.name} close failed`, {
         reason: reason(error),
       });
     }
@@ -264,7 +268,15 @@ export class CreatorMicro extends EventEmitter {
   /** Reports arrive on one stream; only one of these two decodes any given one. */
   private handleReport(report: Buffer): void {
     for (const input of parseStandardInput(report, this.heldKeys)) this.emit('input', input);
-    for (const input of this.rpc.push(report)) this.emit('input', input);
+    for (const input of this.rpc.push(report)) this.emit('input', this.placed(input));
+  }
+
+  /** The same key in the same place on every pad. */
+  private placed(input: PadInput): PadInput {
+    if (!this.model.topKeysSwapped || input.kind !== 'key') return input;
+    if (input.key === 'AG00') return { ...input, key: 'AG01' };
+    if (input.key === 'AG01') return { ...input, key: 'AG00' };
+    return input;
   }
 
   /**

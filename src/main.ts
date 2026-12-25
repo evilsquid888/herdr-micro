@@ -11,6 +11,8 @@ import {
 import { PadControls } from './hardware/controls.js';
 import { CreatorMicro } from './hardware/device.js';
 import { ambientLighting, ringLighting } from './hardware/lighting.js';
+import { type AmbientLighting, CODEX_MICRO, CREATOR_MICRO } from './hardware/protocol.js';
+import { Shortcut } from './hardware/shortcut.js';
 import { HarnessLayer } from './harness/layer.js';
 import { attachFocusEvents, attachHarnessLayer, harnessSurface } from './harness/wiring.js';
 import { HerdrClient } from './herdr/client.js';
@@ -31,7 +33,13 @@ async function main(): Promise<void> {
   const store = new Store(log);
   const metrics = new Metrics(log, undefined, config.metricsEnabled);
   const client = new HerdrClient(log, { raiseWindow: config.raiseWindow });
-  const pad = new CreatorMicro(log);
+  const pads = [CREATOR_MICRO, CODEX_MICRO].map((model) => new CreatorMicro(log, { model }));
+  const setGlow = (lighting: AmbientLighting, what: string) => {
+    for (const pad of pads) {
+      if (pad.connected) paint(pad.setAmbientLighting(lighting), what, log);
+    }
+  };
+  const dictation = new Shortcut(config.controls.dictation, log);
   const firstMode = config.controls.dialModeOrder[0] ?? 'workspaces';
   const glow = (mode: DialMode) => config.underglow.color ?? config.underglow.dial[mode];
   const padFile = new PadFile(log, {
@@ -55,16 +63,24 @@ async function main(): Promise<void> {
     client.watchFocus(on && layer !== null);
   };
 
-  const controls = new PadControls(client, store, config.controls, log, (mode) => {
-    // `harness` is a dial mode like any other from PadControls' side; that it
-    // latches a whole second layer is knowledge that lives here.
-    latch(mode === 'harness');
-    void padFile.update({ mode, glow: glow(mode) });
-    // The layer paints its own ring while latched, and would be overpainted here.
-    if (mode !== 'harness') {
-      paint(pad.setAmbientLighting(ambientLighting(config, mode)), 'dial ring update', log);
-    }
-  });
+  const controls = new PadControls(
+    client,
+    store,
+    config.controls,
+    log,
+    (mode) => {
+      // `harness` is a dial mode like any other from PadControls' side; that it
+      // latches a whole second layer is knowledge that lives here.
+      latch(mode === 'harness');
+      void padFile.update({ mode, glow: glow(mode) });
+      // The layer paints its own ring while latched, and would be overpainted here.
+      if (mode !== 'harness') {
+        setGlow(ambientLighting(config, mode), 'dial ring update');
+      }
+    },
+    undefined,
+    () => dictation.press(),
+  );
 
   // The harness layer sits in FRONT of PadControls rather than inside it: it
   // consumes an input or it does not, and the navigation layer sees everything
@@ -77,7 +93,7 @@ async function main(): Promise<void> {
     ? new HarnessLayer(client, config, log, (ring) => {
         const lighting =
           ring === null ? ambientLighting(config, controls.dialMode) : ringLighting(config, ring);
-        paint(pad.setAmbientLighting(lighting), 'harness ring update', log);
+        setGlow(lighting, 'harness ring update');
       })
     : null;
 
@@ -87,7 +103,7 @@ async function main(): Promise<void> {
     log.info('transition', { agent: t.label, from: t.from, to: t.to, afterMs: t.durationMs });
     metrics.record(t);
   });
-  store.on('changed', makePainter(pad, config, log, counters));
+  store.on('changed', makePainter(pads, config, log, counters));
   store.on('changed', (view) => void padFile.update({ keys: view.map((s) => s.paneId) }));
 
   wireClientToStore(client, store, {
@@ -96,10 +112,14 @@ async function main(): Promise<void> {
     },
     onDisconnected: (reason) => log.warn('disconnected, painting idle', { reason }),
   });
-  wirePad(pad, surface, store, config, log);
+  for (const pad of pads) wirePad(pad, surface, store, config, log);
+  // Only this pad needs it; the other types the shortcut itself.
+  for (const pad of pads) {
+    if (pad.model === CODEX_MICRO) pad.on('connected', () => dictation.prepare());
+  }
   // After wirePad, deliberately -- see attachHarnessLayer.
   if (layer) {
-    attachHarnessLayer(pad, layer);
+    for (const pad of pads) attachHarnessLayer(pad, layer);
     attachFocusEvents(client, layer);
   }
 
@@ -110,7 +130,8 @@ async function main(): Promise<void> {
     log.info('shutting down', { signal, ...statsFields(counters) });
     clearInterval(stats);
     padFile.stop();
-    pad.stop();
+    dictation.stop();
+    for (const pad of pads) pad.stop();
     client.stop();
     process.exit(0);
   };
@@ -126,7 +147,7 @@ async function main(): Promise<void> {
   // work against a client that has not started.
   latch(controls.dialMode === 'harness');
 
-  pad.start();
+  for (const pad of pads) pad.start();
 }
 
 main().catch((err) => {

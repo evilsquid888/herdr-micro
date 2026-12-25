@@ -7,6 +7,9 @@ finished or waiting for you, and jump to them with one key.
 It covers every machine Herdr is connected to, so an agent on a server gets a
 key just like one on your own PC.
 
+It also drives the Telesin Codex Micro, on its own or with the Creator Micro at
+the same time.
+
 | | Status |
 | --- | --- |
 | Windows 11 | Works, tested with a real pad and hc 0.1.23 |
@@ -98,6 +101,19 @@ go to close it; a tap still jumps to that agent. It is also in the command
 palette as "Creator Micro keys". Run it again after
 an update. To remove it, delete `~/.config/herdr-app/mods/creator-micro`.
 
+## Telesin Codex Micro
+
+Plug it in by USB and run `npm start`. Skip `npm run setup`: its layout is fixed
+and every key reports to the bridge already. Both pads show the same agents, and
+share the dial mode.
+
+Its dictation key cannot type a shortcut by itself, so the bridge presses
+`dictation` from the settings below, Ctrl+Alt+L unless you change it. That works
+on Windows only for now. Its Esc goes to the agent you are looking at in Herdr,
+not to whatever app is in front.
+
+Quit the Codex app while this runs, or both will set the lights.
+
 ## If something is wrong
 
 - **Every key is dark.** The pad is on another layer, or `npm start` is not
@@ -140,6 +156,7 @@ harness = "#8A6A4F"
 [controls]
 raise_window = true
 cheat_sheet_key = "AG05"
+dictation = "ctrl+alt+l"
 dial_mode_order = ["workspaces", "agents", "harness"]
 
 [controls.bindings]
@@ -147,8 +164,8 @@ ACT06 = "attention"
 ACT07 = "escape"
 ACT08 = "tab-prev"
 ACT09 = "tab-next"
-ACT10 = "none"
-ACT11 = "none"
+ACT10 = "dictate"
+ACT11 = "escape"
 ACT12 = "enter"
 
 [controls.joystick]
@@ -169,13 +186,15 @@ enabled = true
 ```
 
 - **Key actions** are `attention`, `escape`, `tab-prev`, `tab-next`, `enter`,
-  `cheat-sheet` and `none`. `ACT10` and `ACT11` are typed by the pad itself, so setting them here
-  does nothing.
+  `cheat-sheet`, `dictate` and `none`. `ACT10` and `ACT11` only matter on the
+  Codex Micro: the Creator Micro types those two itself.
 - **Joystick directions** are `pane` or `none`. In `harness` mode it is always
   the arrow keys.
 - **`dial_mode_order`** lists the modes to cycle through. Leave one out to drop
   it. The first is the one it starts in.
 - **`raise_window`** brings Herdr to the front when you press an agent key.
+- **`dictation`** is the shortcut `dictate` presses: `ctrl`, `alt`, `shift` or `win`
+  with a letter, digit or F1-F24, or `none`.
 - **`cheat_sheet_key`** is the key to hold for the cheat sheet, or `none`. Its tap
   acts when you let go. `ACT10` and `ACT11` cannot be used.
 - **`[underglow] color`**, unset by default, keeps one glow colour in every mode.
@@ -186,8 +205,9 @@ enabled = true
 
 ## Privacy
 
-It listens on no network port, contacts nothing itself and uses no shell. It
-runs two programs, `hc` and `herdr-app`, and talks to the pad over USB.
+It listens on no network port and contacts nothing itself. It runs `hc` and
+`herdr-app`, and talks to the pad over USB. With a Codex Micro on Windows it also
+keeps one PowerShell process, which only presses your dictation shortcut.
 
 The bridge writes what is on each key to `~/.local/state/herdr-micro/pad.json`
 for the cheat sheet. A log of status changes (terminal, label, old and new status, time) is kept in
@@ -231,6 +251,7 @@ which works with the original terminal Herdr. This one:
 - shows the most urgent six agents, and keeps each on its key
 - uses `ACT06` to jump to whoever is waiting
 - has its key cheat sheet as a Herdr mod, showing live agents
+- supports the Telesin Codex Micro, alone or beside the Creator Micro
 - keeps the tab keys working in every mode, so it has no `/model` key
 - makes idle keys visible, in white
 - sets up the pad itself, with a backup

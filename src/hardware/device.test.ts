@@ -6,7 +6,7 @@ import type { Logger } from '../log.js';
 import { fakeHid, padDeviceInfo } from '../testing/fake-pad.js';
 import { silentLogger } from '../testing/fixtures.js';
 import { CreatorMicro, WRITE_FAILURE_LIMIT } from './device.js';
-import { MAX_RPC_LINE_CHARS, type PadInput } from './protocol.js';
+import { CODEX_MICRO, MAX_RPC_LINE_CHARS, type PadInput } from './protocol.js';
 
 const RETRY = 15;
 
@@ -421,4 +421,41 @@ test('an oversized pad notification is reported and the channel resyncs', () => 
   hid.pad.emitData(reportFor('xxx"}}'));
   hid.pad.emitData(reportFor('{"m":"v.oai.hid","p":{"k":"AG03","act":1}}'));
   assert.deepEqual(inputs, [{ kind: 'key', key: 'AG03', pressed: true }]);
+});
+
+test('the Codex Micro is found by its own id and read in its own words', async () => {
+  const hid = fakeHid([padDeviceInfo('creator'), { ...padDeviceInfo('codex'), productId: 0x8360 }]);
+  const device = new CreatorMicro(silentLogger, { hid: hid.backend, model: CODEX_MICRO });
+  const inputs: PadInput[] = [];
+  device.on('input', (input) => inputs.push(input));
+  device.start();
+  assert.deepEqual(hid.openPaths, ['codex']);
+
+  // As recorded from the pad. Its top-left key is AG00, where the other has AG01.
+  const send = (params: unknown) =>
+    hid.pad.emitData(reportFor(JSON.stringify({ method: 'v.oai.hid', params })));
+  send({ k: 'AG00', act: 1, ag: 0 });
+  send({ k: 'AG05', act: 0, ag: 5 });
+  send({ k: 'ENC', act: 1 });
+  send({ k: 'ENC', act: 0 });
+  send({ k: 'ENC_CW', act: 2 });
+  assert.deepEqual(inputs, [
+    { kind: 'key', key: 'AG01', pressed: true },
+    { kind: 'key', key: 'AG05', pressed: false },
+    { kind: 'dial', action: 'click' },
+    { kind: 'dial', action: 'clockwise' },
+  ]);
+
+  const light = (id: number) => ({ id, color: id, brightness: 1, effect: 1, speed: 0 });
+  await device.setThreadLighting([light(0), light(1), light(2)]);
+  const { params } = JSON.parse(writtenRpc(hid.pad.writes)[0] ?? '');
+  assert.deepEqual(
+    params.map((p: { id: number; c: number }) => [p.id, p.c]),
+    [
+      [1, 0],
+      [0, 1],
+      [2, 2],
+    ],
+  );
+  device.stop();
 });

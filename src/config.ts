@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 
 import { isHex, overlay, pick, section } from './config-values.js';
+import { parseShortcut } from './hardware/shortcut.js';
 import {
   DEFAULT_HARNESS_CONFIG,
   type HarnessConfig,
@@ -31,6 +32,7 @@ export const CONTROL_ACTIONS = [
   'tab-next',
   'enter',
   'cheat-sheet',
+  'dictate',
   'none',
 ] as const;
 export const JOYSTICK_ACTIONS = ['pane', 'none'] as const;
@@ -42,6 +44,8 @@ export type JoystickAction = (typeof JOYSTICK_ACTIONS)[number];
 export type Direction = (typeof DIRECTIONS)[number];
 
 export type ControlConfig = {
+  /** The shortcut `dictate` presses, such as `ctrl+alt+l`, or `none`. */
+  dictation: string;
   /** The key that shows the cheat sheet while held, or `none`. Its tap acts on release. */
   cheatSheetKey: string;
   dialModeOrder: DialMode[];
@@ -78,6 +82,7 @@ export const DEFAULT_CONFIG: Config = Object.freeze<Config>({
     blocked: '#C87A0A',
   },
   controls: {
+    dictation: 'ctrl+alt+l',
     cheatSheetKey: 'AG05',
     dialModeOrder: ['workspaces', 'agents', 'harness'],
     buttons: {
@@ -85,10 +90,10 @@ export const DEFAULT_CONFIG: Config = Object.freeze<Config>({
       ACT07: 'escape',
       ACT08: 'tab-prev',
       ACT09: 'tab-next',
-      // The two switches under the wide keycap: dictation, which the pad types
-      // by itself. See `setup`.
-      ACT10: 'none',
-      ACT11: 'none',
+      // Only the Codex Micro reports these two. The Creator Micro types its own
+      // dictation shortcut and Esc, from the layer `setup` writes.
+      ACT10: 'dictate',
+      ACT11: 'escape',
       ACT12: 'enter',
     },
     joystick: { up: 'pane', down: 'pane', left: 'pane', right: 'pane' },
@@ -169,6 +174,7 @@ function resolveControls(
   const order = pick(obj, 'dial_mode_order', defaults.dialModeOrder, log, isDialModeOrder);
 
   return {
+    dictation: pick(obj, 'dictation', defaults.dictation, log, isShortcut),
     cheatSheetKey: pick(obj, 'cheat_sheet_key', defaults.cheatSheetKey, log, isHoldKey),
     // A disabled layer must not leave a mode in the cycle that does nothing --
     // `[harness] enabled = false` is meant to read as "this never shipped", and
@@ -214,6 +220,10 @@ function resolveUnderglow(obj: Record<string, unknown>, log: Logger): UnderglowC
  */
 function isDialModeOrder(v: unknown): v is DialMode[] {
   return Array.isArray(v) && v.length > 0 && new Set(v).size === v.length && v.every(isDialMode);
+}
+
+function isShortcut(v: unknown): v is string {
+  return typeof v === 'string' && (v === 'none' || parseShortcut(v) !== null);
 }
 
 /** Only keys that report to the bridge: the pad types ACT10 and ACT11 itself. */
