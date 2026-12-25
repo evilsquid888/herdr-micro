@@ -42,6 +42,8 @@ export type JoystickAction = (typeof JOYSTICK_ACTIONS)[number];
 export type Direction = (typeof DIRECTIONS)[number];
 
 export type ControlConfig = {
+  /** The key that shows the cheat sheet while held, or `none`. Its tap acts on release. */
+  cheatSheetKey: string;
   dialModeOrder: DialMode[];
   buttons: Record<string, ControlAction>;
   joystick: Record<Direction, JoystickAction>;
@@ -76,6 +78,7 @@ export const DEFAULT_CONFIG: Config = Object.freeze<Config>({
     blocked: '#C87A0A',
   },
   controls: {
+    cheatSheetKey: 'AG05',
     dialModeOrder: ['workspaces', 'agents', 'harness'],
     buttons: {
       ACT06: 'attention',
@@ -166,6 +169,7 @@ function resolveControls(
   const order = pick(obj, 'dial_mode_order', defaults.dialModeOrder, log, isDialModeOrder);
 
   return {
+    cheatSheetKey: pick(obj, 'cheat_sheet_key', defaults.cheatSheetKey, log, isHoldKey),
     // A disabled layer must not leave a mode in the cycle that does nothing --
     // `[harness] enabled = false` is meant to read as "this never shipped", and
     // a dead detent on the dial is the most visible way to break that promise.
@@ -210,6 +214,11 @@ function resolveUnderglow(obj: Record<string, unknown>, log: Logger): UnderglowC
  */
 function isDialModeOrder(v: unknown): v is DialMode[] {
   return Array.isArray(v) && v.length > 0 && new Set(v).size === v.length && v.every(isDialMode);
+}
+
+/** Only keys that report to the bridge: the pad types ACT10 and ACT11 itself. */
+function isHoldKey(v: unknown): v is string {
+  return typeof v === 'string' && /^(AG0[0-5]|ACT0[6-9]|ACT12|none)$/.test(v);
 }
 
 const isDialMode = oneOf(DIAL_MODES);

@@ -14,6 +14,7 @@ const state: PadState = {
   mode: 'workspaces',
   glow: '#95BF47',
   buttons: {},
+  cheatSheetKey: 'AG05',
   colors: DEFAULT_CONFIG.colors,
 };
 

@@ -16,6 +16,7 @@ export type PadState = {
   /** The glow's colour, `#rrggbb`. */
   glow: string;
   buttons: Record<string, ControlAction>;
+  cheatSheetKey: string;
   colors: ColorConfig;
 };
 

@@ -93,8 +93,9 @@ npm run install-mod
 ```
 
 adds a window to the Herdr app that shows the pad's layout, what each key does
-and which agent is on it. Open it from the command palette as "Creator Micro
-keys", or bind a key to `cheat-sheet` in the settings below. Run it again after
+and which agent is on it. Hold `AG05`, the last agent key, to see it, and let
+go to close it; a tap still jumps to that agent. It is also in the command
+palette as "Creator Micro keys". Run it again after
 an update. To remove it, delete `~/.config/herdr-app/mods/creator-micro`.
 
 ## If something is wrong
@@ -138,6 +139,7 @@ harness = "#8A6A4F"
 
 [controls]
 raise_window = true
+cheat_sheet_key = "AG05"
 dial_mode_order = ["workspaces", "agents", "harness"]
 
 [controls.bindings]
@@ -174,6 +176,8 @@ enabled = true
 - **`dial_mode_order`** lists the modes to cycle through. Leave one out to drop
   it. The first is the one it starts in.
 - **`raise_window`** brings Herdr to the front when you press an agent key.
+- **`cheat_sheet_key`** is the key to hold for the cheat sheet, or `none`. Its tap
+  acts when you let go. `ACT10` and `ACT11` cannot be used.
 - **`[underglow] color`**, unset by default, keeps one glow colour in every mode.
 - **`[harness] enabled = false`** removes the third mode. `scroll_steps` is pages
   per notch, 1 to 12.

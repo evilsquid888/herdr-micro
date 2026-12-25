@@ -112,6 +112,8 @@ export default class CreatorMicro extends View {
       const [title, note] = ACTIONS[pad?.buttons?.[name] ?? "none"] ?? ["", ""];
       return this.key(name, title, note, t);
     };
+    const held = pad?.cheatSheetKey === "AG05";
+    const hold = held ? "Hold the last agent key to see this." : "Click an agent to go to it.";
     const row = (...keys) => h_flex().gap(10).children(keys);
 
     return v_flex()
@@ -166,7 +168,7 @@ export default class CreatorMicro extends View {
           .text_color(this.live ? t.dim : t.blocked)
           .child(
             this.live
-              ? "Dial glow: green spaces, blue agents, orange scroll. Click an agent to go to it."
+              ? `Dial glow: green spaces, blue agents, orange scroll. ${hold}`
               : "The pad bridge is not running. Start it with: npm start",
           ),
       );

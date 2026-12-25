@@ -81,7 +81,11 @@ let seeds = 0;
 client.on('seed', () => seeds++);
 wireClientToStore(client, store);
 const controls = new PadControls(client, store, DEFAULT_CONFIG.controls, log, () => {});
-const press = (key) => controls.handle({ kind: 'key', key, pressed: true });
+const key = (name, pressed) => controls.handle({ kind: 'key', key: name, pressed });
+const press = (name) => {
+  key(name, true);
+  key(name, false);
+};
 
 const slot = (address) => store.view().findIndex((s) => s.paneId === address);
 const status = (address) => store.view()[slot(address)]?.status ?? null;
@@ -169,6 +173,20 @@ try {
     await until('esc', () => target.typed().includes('1b'));
     press('ACT12');
     await until('enter', () => target.typed().includes('0d'));
+  });
+  await check('holding the last agent key shows the cheat sheet, a tap jumps', async () => {
+    const shown = () => app('status').overlays.includes('creator-micro');
+    const start = await focused();
+    key('AG05', true);
+    await until('sheet', shown);
+    key('AG05', false);
+    await until('closed', () => !shown());
+    assert.equal(await focused(), start, 'a hold must not jump');
+    const { paneId } = store.view()[5];
+    press('AG05');
+    await until('focus', async () => (await focused()) === paneId);
+    press(`AG0${slot(target.address)}`);
+    await until('back', async () => (await focused()) === target.address);
   });
   await check('next and previous tab', async () => {
     const start = app('status').tab;

@@ -39,6 +39,7 @@ async function main(): Promise<void> {
     mode: firstMode,
     glow: glow(firstMode),
     buttons: config.controls.buttons,
+    cheatSheetKey: config.controls.cheatSheetKey,
     colors: config.colors,
   });
   const counters: Counters = { eventsIn: 0, repaints: 0 };

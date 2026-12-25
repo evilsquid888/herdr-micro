@@ -9,11 +9,18 @@ import type { PadInput } from './protocol.js';
 /** Agent navigation order: the agent most in need of a human comes first. */
 const ATTENTION: Record<string, number> = { blocked: 4, done: 3, working: 2, idle: 1 };
 
+/** Longer than a tap, shorter than a wait. */
+const HOLD_MS = 400;
+
 /** Turns pad input into herdr commands. Every action is best-effort. */
 export class PadControls {
   private mode: DialMode;
   /** Navigation owns the stick by default; the harness layer borrows it. */
   private readonly stick = new ArrowStick();
+  /** Running while the cheat sheet key is down but not yet held long enough. */
+  private holding: NodeJS.Timeout | null = null;
+  /** Opening the sheet, while it is up. */
+  private sheet: Promise<void> | null = null;
 
   constructor(
     private readonly client: HerdrClient,
@@ -21,6 +28,7 @@ export class PadControls {
     private readonly settings: ControlConfig,
     private readonly log: Logger,
     private readonly onModeChange: (mode: DialMode) => void,
+    private readonly holdMs = HOLD_MS,
   ) {
     this.mode = settings.dialModeOrder[0] ?? 'workspaces';
   }
@@ -43,10 +51,42 @@ export class PadControls {
     }
   }
 
-  /** The six agent keys are fixed; the rest are whatever the config binds. */
   private handleKey(key: string, pressed: boolean): void {
-    if (!pressed) return;
+    if (key === this.settings.cheatSheetKey) this.handleHold(key, pressed);
+    else if (pressed) this.press(key);
+  }
 
+  /**
+   * Held, the key shows the cheat sheet until it is let go. Tapped, it does its
+   * usual job, on release because only then is it known to be a tap.
+   */
+  private handleHold(key: string, pressed: boolean): void {
+    if (pressed) {
+      if (this.holding) clearTimeout(this.holding);
+      this.holding = setTimeout(() => {
+        this.holding = null;
+        this.sheet = this.run('cheat sheet', this.client.showCheatSheet(true));
+      }, this.holdMs);
+      return;
+    }
+
+    if (this.holding) {
+      clearTimeout(this.holding);
+      this.holding = null;
+      this.press(key);
+    } else if (this.sheet) {
+      // After the open, or a quick release would leave the sheet up.
+      const opened = this.sheet;
+      this.sheet = null;
+      void this.run(
+        'close cheat sheet',
+        opened.then(() => this.client.showCheatSheet(false)),
+      );
+    }
+  }
+
+  /** The six agent keys are fixed; the rest are whatever the config binds. */
+  private press(key: string): void {
     const agentKey = /^AG0([0-5])$/.exec(key);
     if (agentKey) {
       const slot = Number(agentKey[1]);

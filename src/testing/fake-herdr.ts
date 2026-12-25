@@ -32,6 +32,8 @@ export type FakeHerdr = {
   /** How often the app was asked what is focused. */
   lookups: number;
   focused: string | null;
+  /** Whether the cheat sheet is up. */
+  sheet: boolean;
   /** Make a command fail the way the program would. */
   failing: Set<string>;
   /** `hc events` processes opened so far; the last is the live one. */
@@ -46,6 +48,7 @@ export function fakeHerdr(log: Logger, opts: Record<string, number | boolean> = 
     calls: [],
     lookups: 0,
     focused: null,
+    sheet: false,
     failing: new Set(),
     streams: [],
     snapshot: (terminals, seq = 1) =>
@@ -71,7 +74,10 @@ export function fakeHerdr(log: Logger, opts: Record<string, number | boolean> = 
 async function answer(fake: FakeHerdr, file: string, args: string[]): Promise<string> {
   if (file === 'herdr-app' && args[0] === 'status') {
     fake.lookups++;
-    return JSON.stringify({ focused_pane: fake.focused && `pane-${fake.focused}` });
+    return JSON.stringify({
+      focused_pane: fake.focused && `pane-${fake.focused}`,
+      overlays: fake.sheet ? ['creator-micro'] : [],
+    });
   }
   if (file === 'herdr-app' && args[0] === 'ls') {
     const terminals = fake.focused
@@ -86,6 +92,7 @@ async function answer(fake: FakeHerdr, file: string, args: string[]): Promise<st
       : { method: args[1] ?? 'raise', params: args[2] ? JSON.parse(args[2]) : null };
   fake.calls.push(call);
   if (fake.failing.has(call.method)) throw new Error(`no ${call.method}`);
+  if (call.method === 'mod.open') fake.sheet = !fake.sheet;
   return '{}';
 }
 

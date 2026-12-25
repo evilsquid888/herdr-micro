@@ -283,8 +283,19 @@ export class HerdrClient extends EventEmitter {
   }
 
   /** Needs the mod from `npm run install-mod`; the app says so if it is missing. */
-  toggleCheatSheet(): Promise<void> {
-    return this.do('mod.open', { name: 'creator-micro' });
+  async toggleCheatSheet(): Promise<void> {
+    await this.do('mod.open', { name: 'creator-micro' });
+  }
+
+  /**
+   * The app can only toggle a mod: `overlay.close` wants an id it never tells
+   * us, and says ok to a wrong one. So look first.
+   */
+  async showCheatSheet(show: boolean): Promise<void> {
+    const status: unknown = JSON.parse(await this.exec(this.programs.app, ['status']));
+    const shown = isRecord(status) && asArray(status.overlays).includes('creator-micro');
+    if (shown !== show) await this.toggleCheatSheet();
+    if (show && this.opts.raiseWindow) await this.exec(this.programs.app, []);
   }
 
   focusPaneDirection(direction: Direction): Promise<void> {

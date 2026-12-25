@@ -33,6 +33,7 @@ async function pad(
     { ...DEFAULT_CONFIG.controls, ...extra.controls },
     extra.log ?? silentLogger,
     (mode) => modes.push(mode),
+    30,
   );
 
   const calls = (method: string) => fake.calls.filter((c) => c.method === method);
@@ -48,7 +49,8 @@ async function pad(
       expected,
     );
   };
-  const key = (name: string) => controls.handle({ kind: 'key', key: name, pressed: true });
+  const key = (name: string, pressed = true) =>
+    controls.handle({ kind: 'key', key: name, pressed });
   const dial = (action: 'clockwise' | 'counterclockwise' | 'click') =>
     controls.handle({ kind: 'dial', action });
 
@@ -160,6 +162,47 @@ test('the attention key visits what is waiting, and only that', async (t) => {
   }
 });
 
+test('holding the cheat sheet key shows it until release, and does not jump', async (t) => {
+  const { fake, store, key, expectMethods } = await pad(t);
+  store.applySeed(
+    [0, 1, 2, 3, 4, 5].map((i) => agent(`t${i}`, 'w1', 'idle')),
+    [],
+  );
+  key('AG05');
+  await wait(60);
+  assert.equal(fake.sheet, true);
+  key('AG05', false);
+  await expectMethods('mod.open', 'mod.open');
+  assert.equal(fake.sheet, false);
+});
+
+test('letting go does not reopen a sheet already closed with Esc', async (t) => {
+  const { fake, key, expectMethods } = await pad(t);
+  key('AG05');
+  await wait(60);
+  fake.sheet = false;
+  key('AG05', false);
+  await expectMethods('mod.open');
+  assert.equal(fake.sheet, false);
+});
+
+test('tapping the cheat sheet key jumps to its agent on release', async (t) => {
+  const { fake, store, key, expectMethods } = await pad(t);
+  store.applySeed(
+    [0, 1, 2, 3, 4, 5].map((i) => agent(`t${i}`, 'w1', 'idle')),
+    [],
+  );
+  key('AG05');
+  await expectMethods();
+  key('AG05', false);
+  await wait(50);
+  await expectMethods('agent.focus');
+  assert.deepEqual(
+    fake.calls.map((c) => c.params),
+    [{ terminal: 't5' }],
+  );
+});
+
 test('a key bound to the cheat sheet toggles it', async (t) => {
   const { key, awaitCalls } = await pad(t, [], {
     controls: { buttons: { ACT07: 'cheat-sheet' } },
@@ -177,7 +220,7 @@ test('the attention key does nothing when nobody is waiting', async (t) => {
 test('an agent key focuses the agent shown on it, and an empty one nothing', async (t) => {
   const { store, key, awaitCalls, expectMethods } = await pad(t);
   store.applySeed([agent('t1', 'w1', 'idle'), agent('box/t2', 'w1', 'idle')], []);
-  key('AG05');
+  key('AG04');
   key('AG01');
   assert.deepEqual(await awaitCalls('agent.focus', 1), [{ terminal: 'box/t2' }]);
   await expectMethods('agent.focus');
