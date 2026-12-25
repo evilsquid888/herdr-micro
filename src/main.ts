@@ -79,7 +79,7 @@ async function main(): Promise<void> {
       }
     },
     undefined,
-    () => dictation.press(),
+    (down) => dictation.hold(down),
   );
 
   // The harness layer sits in FRONT of PadControls rather than inside it: it
@@ -115,7 +115,10 @@ async function main(): Promise<void> {
   for (const pad of pads) wirePad(pad, surface, store, config, log);
   // Only this pad needs it; the other types the shortcut itself.
   for (const pad of pads) {
-    if (pad.model === CODEX_MICRO) pad.on('connected', () => dictation.prepare());
+    if (pad.model !== CODEX_MICRO) continue;
+    pad.on('connected', () => dictation.prepare());
+    // Unplugged with the key down, it can never report the release.
+    pad.on('disconnected', () => dictation.hold(false));
   }
   // After wirePad, deliberately -- see attachHarnessLayer.
   if (layer) {

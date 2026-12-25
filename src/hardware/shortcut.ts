@@ -23,21 +23,28 @@ export function parseShortcut(text: string): number[] | null {
   return /^[a-z0-9]$/.test(key) ? [...codes, key.toUpperCase().charCodeAt(0)] : null;
 }
 
-/** Reads key codes, one shortcut a line. It is given numbers and nothing else. */
+/**
+ * Reads the key codes to hold down, or an empty line to let go. It is given
+ * numbers and nothing else. When the bridge goes, however it goes, its input
+ * ends and it lets go too: a stuck Ctrl would make the keyboard unusable.
+ */
 const HELPER = `
 Add-Type -Name K -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
-while ($null -ne ($line = [Console]::In.ReadLine())) {
-  $codes = @($line.Split(' ') | ForEach-Object { [byte]$_ })
-  foreach ($c in $codes) { [W.K]::keybd_event($c, 0, 0, [UIntPtr]::Zero) }
-  Start-Sleep -Milliseconds 30
-  [array]::Reverse($codes)
-  foreach ($c in $codes) { [W.K]::keybd_event($c, 0, 2, [UIntPtr]::Zero) }
-}`;
+$held = @()
+do {
+  $line = [Console]::In.ReadLine()
+  [array]::Reverse($held)
+  foreach ($c in $held) { [W.K]::keybd_event($c, 0, 2, [UIntPtr]::Zero) }
+  $held = @()
+  if ($line) {
+    $held = @($line.Split(' ') | ForEach-Object { [byte]$_ })
+    foreach ($c in $held) { [W.K]::keybd_event($c, 0, 0, [UIntPtr]::Zero) }
+  }
+} while ($null -ne $line)`;
 
 type Helper = {
-  stdin: Pick<Writable, 'write' | 'on'> | null;
+  stdin: Pick<Writable, 'write' | 'end' | 'on'> | null;
   on(event: 'error' | 'exit', listener: (error?: unknown) => void): unknown;
-  kill(): unknown;
 };
 
 const startHelper = (): Helper =>
@@ -47,8 +54,8 @@ const startHelper = (): Helper =>
   });
 
 /**
- * Presses one keyboard shortcut, for a pad that reports its dictation key
- * instead of typing it. The helper stays running because starting it takes
+ * Holds one keyboard shortcut down for as long as a pad's dictation key is, so
+ * push-to-talk works too. For a pad that reports the key instead of typing it. The helper stays running because starting it takes
  * longer than anyone wants to wait for a microphone.
  */
 export class Shortcut {
@@ -79,19 +86,20 @@ export class Shortcut {
     this.helper = helper;
   }
 
-  press(): void {
+  hold(down: boolean): void {
     if (!this.codes) return;
     if (this.platform !== 'win32') {
-      this.log.warn('pressing a shortcut only works on Windows so far');
+      if (down) this.log.warn('pressing a shortcut only works on Windows so far');
       return;
     }
-    this.prepare();
-    this.helper?.stdin?.write(`${this.codes.join(' ')}\n`);
+    if (down) this.prepare();
+    this.helper?.stdin?.write(down ? `${this.codes.join(' ')}\n` : '\n');
   }
 
+  /** Ends the helper by closing its input, so it lets go of the keys first. */
   stop(): void {
     const helper = this.helper;
     this.helper = null;
-    helper?.kill();
+    helper?.stdin?.end();
   }
 }

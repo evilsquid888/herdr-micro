@@ -107,8 +107,9 @@ Plug it in by USB and run `npm start`. Skip `npm run setup`: its layout is fixed
 and every key reports to the bridge already. Both pads show the same agents, and
 share the dial mode.
 
-Its dictation key cannot type a shortcut by itself, so the bridge presses
-`dictation` from the settings below, Ctrl+Alt+L unless you change it. That works
+Its dictation key cannot type a shortcut by itself, so the bridge holds
+down `dictation` from the settings below while you hold the key, Ctrl+Alt+L
+unless you change it. Push-to-talk works. That works
 on Windows only for now. Its Esc goes to the agent you are looking at in Herdr,
 not to whatever app is in front.
 
@@ -193,7 +194,7 @@ enabled = true
 - **`dial_mode_order`** lists the modes to cycle through. Leave one out to drop
   it. The first is the one it starts in.
 - **`raise_window`** brings Herdr to the front when you press an agent key.
-- **`dictation`** is the shortcut `dictate` presses: `ctrl`, `alt`, `shift` or `win`
+- **`dictation`** is the shortcut `dictate` holds down: `ctrl`, `alt`, `shift` or `win`
   with a letter, digit or F1-F24, or `none`.
 - **`cheat_sheet_key`** is the key to hold for the cheat sheet, or `none`. Its tap
   acts when you let go. `ACT10` and `ACT11` cannot be used.
@@ -207,7 +208,7 @@ enabled = true
 
 It listens on no network port and contacts nothing itself. It runs `hc` and
 `herdr-app`, and talks to the pad over USB. With a Codex Micro on Windows it also
-keeps one PowerShell process, which only presses your dictation shortcut.
+keeps one PowerShell process, which only holds down your dictation shortcut.
 
 The bridge writes what is on each key to `~/.local/state/herdr-micro/pad.json`
 for the cheat sheet. A log of status changes (terminal, label, old and new status, time) is kept in

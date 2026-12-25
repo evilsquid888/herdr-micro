@@ -226,6 +226,24 @@ test('an agent key focuses the agent shown on it, and an empty one nothing', asy
   await expectMethods('agent.focus');
 });
 
+test('the dictation key is held for as long as it is down', async () => {
+  const fake = fakeHerdr(silentLogger);
+  const held: boolean[] = [];
+  const controls = new PadControls(
+    fake.client,
+    new Store(silentLogger),
+    DEFAULT_CONFIG.controls,
+    silentLogger,
+    () => {},
+    30,
+    (down) => held.push(down),
+  );
+  controls.handle({ kind: 'key', key: 'ACT10', pressed: true });
+  assert.deepEqual(held, [true]);
+  controls.handle({ kind: 'key', key: 'ACT10', pressed: false });
+  assert.deepEqual(held, [true, false]);
+});
+
 test('key releases and unmapped keys do nothing', async (t) => {
   const { controls, key, expectMethods } = await pad(t, needy, { focused: 'busy' });
   controls.handle({ kind: 'key', key: 'ACT06', pressed: false });

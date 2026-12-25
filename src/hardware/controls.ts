@@ -29,7 +29,7 @@ export class PadControls {
     private readonly log: Logger,
     private readonly onModeChange: (mode: DialMode) => void,
     private readonly holdMs = HOLD_MS,
-    private readonly dictate: () => void = () => {},
+    private readonly dictate: (down: boolean) => void = () => {},
   ) {
     this.mode = settings.dialModeOrder[0] ?? 'workspaces';
   }
@@ -53,7 +53,8 @@ export class PadControls {
   }
 
   private handleKey(key: string, pressed: boolean): void {
-    if (key === this.settings.cheatSheetKey) this.handleHold(key, pressed);
+    if (this.settings.buttons[key] === 'dictate') this.dictate(pressed);
+    else if (key === this.settings.cheatSheetKey) this.handleHold(key, pressed);
     else if (pressed) this.press(key);
   }
 
@@ -115,9 +116,8 @@ export class PadControls {
       case 'cheat-sheet':
         void this.run('cheat sheet', this.client.toggleCheatSheet());
         break;
+      // Held rather than pressed; see handleKey.
       case 'dictate':
-        this.dictate();
-        break;
       case 'none':
         break;
     }

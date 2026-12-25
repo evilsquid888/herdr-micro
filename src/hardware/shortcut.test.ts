@@ -26,49 +26,47 @@ test('shortcuts become key codes, and anything else is refused', () => {
 });
 
 function helpers() {
-  const started: Array<{ sent: () => string; exit: () => void; killed: boolean }> = [];
+  const started: Array<{ stdin: PassThrough; sent: () => string; exit: () => void }> = [];
   const start = () => {
     const bus = new EventEmitter();
     const stdin = new PassThrough();
-    const entry = {
-      sent: () => String(stdin.read() ?? ''),
-      exit: () => bus.emit('exit'),
-      killed: false,
-    };
-    started.push(entry);
-    return Object.assign(bus, {
-      stdin,
-      kill: () => {
-        entry.killed = true;
-        return true;
-      },
-    });
+    started.push({ stdin, sent: () => String(stdin.read() ?? ''), exit: () => bus.emit('exit') });
+    return Object.assign(bus, { stdin });
   };
   return { started, start };
 }
 
-test('presses share one helper, and a lost one is replaced', () => {
+test('the shortcut is down while the key is, through one helper', () => {
+  const { started, start } = helpers();
+  const shortcut = new Shortcut('ctrl+alt+l', silentLogger, 'win32', start);
+  shortcut.hold(true);
+  assert.equal(started[0]?.sent(), '17 18 76\n');
+  shortcut.hold(false);
+  assert.equal(started[0]?.sent(), '\n');
+  shortcut.hold(true);
+  assert.equal(started.length, 1);
+
+  shortcut.stop();
+  assert.equal(started[0]?.stdin.writableEnded, true, 'which is what makes the helper let go');
+});
+
+test('a lost helper is reported and replaced at the next press', () => {
   const { started, start } = helpers();
   const warnings: string[] = [];
   const log: Logger = { ...silentLogger, warn: (message) => void warnings.push(message) };
   const shortcut = new Shortcut('ctrl+alt+l', log, 'win32', start);
-  shortcut.press();
-  shortcut.press();
-  assert.equal(started.length, 1);
-  assert.equal(started[0]?.sent(), '17 18 76\n17 18 76\n');
-
+  shortcut.hold(true);
   started[0]?.exit();
-  shortcut.press();
+  shortcut.hold(false);
+  assert.equal(started.length, 1);
+  shortcut.hold(true);
   assert.equal(started.length, 2);
   assert.deepEqual(warnings, ['shortcut helper stopped']);
-
-  shortcut.stop();
-  assert.equal(started[1]?.killed, true);
 });
 
 test('with no shortcut, or off Windows, nothing is started', () => {
   const { started, start } = helpers();
-  new Shortcut('none', silentLogger, 'win32', start).press();
-  new Shortcut('ctrl+alt+l', silentLogger, 'darwin', start).press();
+  new Shortcut('none', silentLogger, 'win32', start).hold(true);
+  new Shortcut('ctrl+alt+l', silentLogger, 'darwin', start).hold(true);
   assert.equal(started.length, 0);
 });
