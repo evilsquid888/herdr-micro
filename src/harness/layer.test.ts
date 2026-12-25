@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 
 import { type Config, DEFAULT_CONFIG } from '../config.js';
 import type { PadInput } from '../hardware/protocol.js';
@@ -8,6 +8,23 @@ import type { Logger } from '../log.js';
 import { agent, silentLogger } from '../testing/fixtures.js';
 import { claude } from './claude.js';
 import { HarnessLayer, type LayerClient, type RingState } from './layer.js';
+
+// No shipped harness binds a key, so give Claude a picker to test the machinery.
+vi.mock('./claude.js', () => ({
+  claude: {
+    kind: 'claude',
+    ring: '#FF7A00',
+    controls: [
+      {
+        id: 'model',
+        label: 'model picker',
+        key: 'ACT08',
+        effect: { via: 'picker', open: { via: 'command', command: '/model' } },
+        when: ['idle', 'done'],
+      },
+    ],
+  },
+}));
 
 const MODEL = 'ACT08';
 const ESCAPE = 'ACT07'; // DEFAULT_CONFIG binds this to the `escape` action.

@@ -69,118 +69,19 @@ reads the result back. `npm run setup -- --restore <backup> --write` undoes it.
 The pad has to be on that layer: on any other, every key stays dark while this
 runs.
 
-## The harness layer
+## Working inside one agent
 
-One way in: click the dial round to `harness`. It is a mode you sit in for a
-stretch of work against one agent, and its contents come from the *harness*
-running in the focused pane -- Claude Code, pi, omp. The first layer is about
-navigation, and every control in it is a herdr operation, so it works the same
-everywhere. This one acts on the agent itself, and those controls differ per
-harness in mechanism rather than only in vocabulary: a thinking level is text
-prepended to a prompt, `/clear` is a command that applies on Enter, and
-`/model` opens a list that then has to be driven. So each harness supplies its
-own glue against a shared interface, in `src/harness/`.
+Click the dial round to its third mode, `harness`, to drive the agent you are
+looking at. The glow turns orange for Claude Code.
 
-Today exactly one control ships, for Claude Code:
-
-| Key | Control |
+| Control | Does |
 | --- | --- |
-| `ACT08` | Open the full model picker (`/model`) |
+| Dial | Page up / page down |
+| Joystick | Arrow keys |
+| `ACT12` | Enter |
 
-Inside the layer the joystick is the four arrow keys, `ACT12` sends Enter, and
-the dial pages the focused pane. All three go to the agent, not to herdr, so a
-list can be driven and committed and its output read without leaving the mode.
-
-Scrolling used to be a dial mode of its own, which meant leaving the agent you
-were working with in order to read what it had just written. It is not a
-per-harness control -- paging a terminal is the same operation whatever is
-running in it -- so it sits beside the stick and Enter rather than in a
-harness's own list. What the dial turn used to do here, stepping agents to
-re-aim the layer, is what `AG00`-`AG05` and the tab keys are for.
-
-Those three plus whatever the harness binds are the whole claim. Everything
-else keeps its meaning: the dial click still cycles modes, and
-`ACT06`/`ACT07`/`ACT09` still jump to who needs you, send Esc and change tab. A mode
-you sit in has no business killing the rest of the pad for as long as it is
-selected.
-
-There was briefly a second way in -- holding `ACT10` or `ACT11` for a single
-action without leaving the dial where it was. It cost more state than
-everything else in the layer put together: the wide keycap has two switches
-under it, so the layer had to track which were down, whether a cap still down
-from cancelling a picker was asking for the layer or merely resting on it, and
-whether a control press whose round trip lost the race to the release still
-counted. One door removed all of it. `ACT10` and `ACT11` are reserved for
-dictation instead.
-
-`AG00`-`AG05` keep their normal meaning inside the layer: they still focus
-their agent, and the ring follows onto whatever harness that agent runs. The
-layer acts on the *focused* agent, so swallowing them would leave it impossible
-to re-aim. Their key LEDs go on showing agent status throughout -- the layer
-never touches them.
-
-A harness with no glue -- anything but Claude Code for now -- opens an inert
-layer where every key declines, rather than borrowing another harness's
-commands and typing them at something that does not speak them.
-
-The ring says which harness the keys are about to drive: **orange** for Claude
-Code, the configured `active` colour for an unrecognised one, and **red** while
-a picker is open, because that is the one state that captures every key on the
-pad.
-
-### The picker
-
-The model picker runs `/model`, matching Claude Code's slash command rather
-than its model-switch shortcut. It is an interactive list, so once it is open
-the pad drives it: the dial moves the highlight, clicking commits -- as does a
-key bound to `enter` -- and a key bound to `escape` cancels.
-
-The dial turn is the one control that means two things. While a list is up it
-moves the highlight; the rest of the time it pages the pane. A list is the only
-thing on screen worth stepping through, and there is nothing to scroll behind
-it, so the two never want the dial at once.
-
-The joystick and Enter work anywhere in the layer, not just while a list is up,
-which is wider than the picker on purpose. The dial has one axis and a list can
-want two -- Claude Code puts the effort setting on left and right -- and
-committing one screen can put up another, by which time the pad has already
-left picker state. A push is one key press rather than one per report, so
-holding the stick moves a row and not a hundred; it re-reads from rest each
-time the stick changes hands, so a stick already leaning does not count until
-it moves. Enter goes out on the same queue as the arrows, so it cannot overtake
-the one that chose the row. `[controls.joystick]` says where a *pane* push
-should go and has nothing to say in here: a direction switched off there is
-still an arrow key.
-
-A picker holds the pad until you end it. There are four ways out, and two of
-them cannot be configured away: the dial click commits and an agent key
-abandons it on the way past, while the keys bound to `enter` and `escape`
-commit and cancel. The focus moving by any other route ends it too -- from the
-keyboard, or from the mouse -- because the
-bridge watches the app's focus while the layer is up.
-
-While a picker is open it swallows every key except the agent keys, the two it
-drives the list with, and the stick. That is not tidiness: `ACT07` would
-otherwise reach the navigation layer, send `Esc`, close the list on screen, and
-leave the pad driving a picker that was no longer there. An agent key is the
-one thing that does get through, and it abandons the picker on the way past:
-the layer acts on the *focused* agent, and a list in a pane you have just left
-is not one the pad should still be steering.
-
-**There is no timeout.** A picker waits for you, because every way out of one is
-a single key already under a finger -- commit, cancel, or an agent key on the
-way past -- and a list being read is not an abandoned one. Expiring underneath a
-list still on screen would hand the dial back to workspace navigation without
-saying so. Cancel from the keyboard instead of the pad and the pad is left
-driving a picker that has gone: any of the ways out clears it, and since the
-dial click is one of them, clicking round to another mode ends the picker on
-the first click and changes mode on the one after.
-
-Two things the layer does not do. It never verifies that the picker actually
-opened -- it assumes. And it
-does not light the keys with the layer's legend, so the agent keys go on showing
-agent status while it is held; whether the pad's `v.oai.thstatus` ids even
-address the `ACT` keys is untested.
+Everything else, the tab keys included, works as in the other modes. Click the
+dial again to leave.
 
 ## Configuration
 
