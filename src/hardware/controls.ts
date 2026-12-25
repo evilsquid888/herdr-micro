@@ -71,6 +71,9 @@ export class PadControls {
       case 'enter':
         void this.run('send enter', this.client.sendKeysToFocusedPane([Key.enter]));
         break;
+      case 'cheat-sheet':
+        void this.run('cheat sheet', this.client.toggleCheatSheet());
+        break;
       case 'none':
         break;
     }

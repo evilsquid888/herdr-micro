@@ -282,6 +282,11 @@ export class HerdrClient extends EventEmitter {
     return this.do(step > 0 ? 'tab.next' : 'tab.prev');
   }
 
+  /** Needs the mod from `npm run install-mod`; the app says so if it is missing. */
+  toggleCheatSheet(): Promise<void> {
+    return this.do('mod.open', { name: 'creator-micro' });
+  }
+
   focusPaneDirection(direction: Direction): Promise<void> {
     return this.do('pane.go', { direction });
   }

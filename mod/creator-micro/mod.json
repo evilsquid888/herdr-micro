@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Creator Micro keys",
+  "overlay": { "kind": "dialog", "width": 660, "height": 445 },
+  "palette": [
+    {
+      "title": "Creator Micro keys",
+      "command": "mod.open",
+      "args": { "name": "creator-micro" },
+      "words": "pad macropad keypad cheat sheet help"
+    }
+  ]
+}

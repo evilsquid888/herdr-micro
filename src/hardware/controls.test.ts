@@ -160,6 +160,14 @@ test('the attention key visits what is waiting, and only that', async (t) => {
   }
 });
 
+test('a key bound to the cheat sheet toggles it', async (t) => {
+  const { key, awaitCalls } = await pad(t, [], {
+    controls: { buttons: { ACT07: 'cheat-sheet' } },
+  });
+  key('ACT07');
+  assert.deepEqual(await awaitCalls('mod.open', 1), [{ name: 'creator-micro' }]);
+});
+
 test('the attention key does nothing when nobody is waiting', async (t) => {
   const { key, expectMethods } = await pad(t, [terminal('busy', 'working')]);
   key('ACT06');

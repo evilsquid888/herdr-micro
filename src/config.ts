@@ -30,6 +30,7 @@ export const CONTROL_ACTIONS = [
   'tab-prev',
   'tab-next',
   'enter',
+  'cheat-sheet',
   'none',
 ] as const;
 export const JOYSTICK_ACTIONS = ['pane', 'none'] as const;

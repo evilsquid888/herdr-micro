@@ -1,4 +1,4 @@
-import { loadConfig } from './config.js';
+import { type DialMode, loadConfig } from './config.js';
 import {
   type Counters,
   makeLogger,
@@ -15,6 +15,7 @@ import { HarnessLayer } from './harness/layer.js';
 import { attachFocusEvents, attachHarnessLayer, harnessSurface } from './harness/wiring.js';
 import { HerdrClient } from './herdr/client.js';
 import { Metrics } from './state/metrics.js';
+import { PadFile } from './state/pad-file.js';
 import { Store } from './state/store.js';
 import { wireClientToStore } from './wiring.js';
 
@@ -31,6 +32,15 @@ async function main(): Promise<void> {
   const metrics = new Metrics(log, undefined, config.metricsEnabled);
   const client = new HerdrClient(log, { raiseWindow: config.raiseWindow });
   const pad = new CreatorMicro(log);
+  const firstMode = config.controls.dialModeOrder[0] ?? 'workspaces';
+  const glow = (mode: DialMode) => config.underglow.color ?? config.underglow.dial[mode];
+  const padFile = new PadFile(log, {
+    keys: [],
+    mode: firstMode,
+    glow: glow(firstMode),
+    buttons: config.controls.buttons,
+    colors: config.colors,
+  });
   const counters: Counters = { eventsIn: 0, repaints: 0 };
 
   // Declared before PadControls because its mode-change callback drives the
@@ -48,6 +58,7 @@ async function main(): Promise<void> {
     // `harness` is a dial mode like any other from PadControls' side; that it
     // latches a whole second layer is knowledge that lives here.
     latch(mode === 'harness');
+    void padFile.update({ mode, glow: glow(mode) });
     // The layer paints its own ring while latched, and would be overpainted here.
     if (mode !== 'harness') {
       paint(pad.setAmbientLighting(ambientLighting(config, mode)), 'dial ring update', log);
@@ -76,6 +87,7 @@ async function main(): Promise<void> {
     metrics.record(t);
   });
   store.on('changed', makePainter(pad, config, log, counters));
+  store.on('changed', (view) => void padFile.update({ keys: view.map((s) => s.paneId) }));
 
   wireClientToStore(client, store, {
     onUpdate: () => {
@@ -96,6 +108,7 @@ async function main(): Promise<void> {
   const shutdown = (signal: string) => {
     log.info('shutting down', { signal, ...statsFields(counters) });
     clearInterval(stats);
+    padFile.stop();
     pad.stop();
     client.stop();
     process.exit(0);
@@ -103,6 +116,7 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 
+  padFile.start();
   await client.start();
 
   // Only now: the dial's first mode is whatever the config puts first and no

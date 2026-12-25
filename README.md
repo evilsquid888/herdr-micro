@@ -86,6 +86,17 @@ undo it:
 npm run setup -- --restore <backup> --write
 ```
 
+## Cheat sheet
+
+```sh
+npm run install-mod
+```
+
+adds a window to the Herdr app that shows the pad's layout, what each key does
+and which agent is on it. Open it from the command palette as "Creator Micro
+keys", or bind a key to `cheat-sheet` in the settings below. Run it again after
+an update. To remove it, delete `~/.config/herdr-app/mods/creator-micro`.
+
 ## If something is wrong
 
 - **Every key is dark.** The pad is on another layer, or `npm start` is not
@@ -155,8 +166,8 @@ active = "#8A6A4F"
 enabled = true
 ```
 
-- **Key actions** are `attention`, `escape`, `tab-prev`, `tab-next`, `enter` and
-  `none`. `ACT10` and `ACT11` are typed by the pad itself, so setting them here
+- **Key actions** are `attention`, `escape`, `tab-prev`, `tab-next`, `enter`,
+  `cheat-sheet` and `none`. `ACT10` and `ACT11` are typed by the pad itself, so setting them here
   does nothing.
 - **Joystick directions** are `pane` or `none`. In `harness` mode it is always
   the arrow keys.
@@ -174,7 +185,8 @@ enabled = true
 It listens on no network port, contacts nothing itself and uses no shell. It
 runs two programs, `hc` and `herdr-app`, and talks to the pad over USB.
 
-A log of status changes (terminal, label, old and new status, time) is kept in
+The bridge writes what is on each key to `~/.local/state/herdr-micro/pad.json`
+for the cheat sheet. A log of status changes (terminal, label, old and new status, time) is kept in
 `~/.local/state/herdr-micro/metrics.jsonl` on your computer only. Set
 `enabled = false` under `[metrics]` to turn it off.
 
@@ -198,6 +210,7 @@ around while it runs.
 | `src/herdr/client.ts` | Sends presses back through `herdr-app do` and `hc` |
 | `src/hardware/` | Talks to the pad |
 | `src/harness/` | The third dial mode |
+| `mod/creator-micro/` | The cheat sheet, a Herdr mod |
 | `src/keymap.ts`, `src/setup.ts` | Puts the layer on the pad |
 
 `tools/hid-probe.mjs` lists the pad's USB interfaces and listens to it.
@@ -212,7 +225,8 @@ which works with the original terminal Herdr. This one:
 - talks to herdr-core and the desktop app, on every connected machine
 - runs on Windows
 - shows the most urgent six agents, and keeps each on its key
-- uses `ACT06` to jump to whoever is waiting, in place of the popup
+- uses `ACT06` to jump to whoever is waiting
+- has its key cheat sheet as a Herdr mod, showing live agents
 - keeps the tab keys working in every mode, so it has no `/model` key
 - makes idle keys visible, in white
 - sets up the pad itself, with a backup
