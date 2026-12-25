@@ -1,17 +1,9 @@
 import { EventEmitter } from 'node:events';
 
 import type { HerdrClientEventSource, HerdrClientEvents } from '../herdr/client.js';
-import {
-  type AgentInfo,
-  type AgentStatus,
-  type EventFrame,
-  Evt,
-  type PaneInfo,
-  type SessionSnapshot,
-  type TabInfo,
-  type WorkspaceInfo,
-} from '../herdr/rpc.js';
+import type { AgentInfo, AgentStatus, WorkspaceInfo } from '../herdr/rpc.js';
 import type { Logger } from '../log.js';
+import type { Store } from '../state/store.js';
 
 export const silentLogger: Logger = {
   info() {},
@@ -25,63 +17,8 @@ export const silentLogger: Logger = {
  * of authoring the tests in TypeScript comes from.
  */
 
-export function workspace(
-  id: string,
-  label = id,
-  n = 1,
-  opts: { focused?: boolean } = {},
-): WorkspaceInfo {
-  return {
-    workspace_id: id,
-    number: n,
-    label,
-    focused: opts.focused ?? false,
-    pane_count: 1,
-    tab_count: 1,
-    active_tab_id: `${id}:t1`,
-    agent_status: 'idle',
-  };
-}
-
-export function tab(id: string, label = id, opts: { focused?: boolean } = {}): TabInfo {
-  return { tab_id: id, label, focused: opts.focused ?? false };
-}
-
-export function pane(
-  id: string,
-  workspaceId: string,
-  opts: { agent?: string | null; status?: AgentStatus; revision?: number } = {},
-): PaneInfo {
-  return {
-    pane_id: id,
-    terminal_id: `term_${id}`,
-    workspace_id: workspaceId,
-    tab_id: `${workspaceId}:t1`,
-    focused: false,
-    agent_status: opts.status ?? 'idle',
-    revision: opts.revision ?? 1,
-    agent: opts.agent === undefined ? 'claude' : opts.agent,
-  };
-}
-
-export function snapshot(workspaces: WorkspaceInfo[], panes: PaneInfo[]): SessionSnapshot {
-  return {
-    version: '0.8.2-fixture',
-    protocol: 20,
-    workspaces,
-    panes,
-  };
-}
-
-/** N workspaces each with one agent pane, all idle. */
-export function simpleSession(count: number): SessionSnapshot {
-  const ws: WorkspaceInfo[] = [];
-  const panes: PaneInfo[] = [];
-  for (let i = 1; i <= count; i++) {
-    ws.push(workspace(`w${i}`, `ws-${i}`, i));
-    panes.push(pane(`w${i}:p1`, `w${i}`));
-  }
-  return snapshot(ws, panes);
+export function workspace(id: string, label = id): WorkspaceInfo {
+  return { workspace_id: id, label };
 }
 
 export function agent(
@@ -89,7 +26,7 @@ export function agent(
   workspaceId: string,
   status: AgentStatus,
   kind = 'claude',
-  opts: { stateChangeSeq?: number; focused?: boolean } = {},
+  opts: { stateChangeSeq?: number; focused?: boolean; pinned?: boolean } = {},
 ): AgentInfo {
   return {
     agent: kind,
@@ -98,22 +35,22 @@ export function agent(
     tab_id: `${workspaceId}:t1`,
     workspace_id: workspaceId,
     ...(opts.stateChangeSeq === undefined ? {} : { state_change_seq: opts.stateChangeSeq }),
-    // Absent unless asked for, matching the optional field on AgentInfo: the
-    // harness layer is the only reader, and it must cope with it missing.
+    ...(opts.pinned === undefined ? {} : { pinned: opts.pinned }),
+    // Absent unless asked for, matching the optional field on AgentInfo.
     ...(opts.focused === undefined ? {} : { focused: opts.focused }),
   };
 }
 
-export function frame(event: string, data: Record<string, unknown>): EventFrame {
-  return { event, data: { type: event, ...data } };
-}
-
-export function statusFrame(paneId: string, workspaceId: string, status: AgentStatus): EventFrame {
-  return frame(Evt.paneAgentStatusChanged, {
-    pane_id: paneId,
-    workspace_id: workspaceId,
-    agent_status: status,
-  });
+/** One agent's status changing, as it reaches the store: inside a whole list. */
+export function setStatus(store: Store, paneId: string, status: AgentStatus): void {
+  store.applyAgents(
+    [...store['agents'].values()].map((a) =>
+      agent(a.paneId, a.workspaceId, a.paneId === paneId ? status : a.status, a.kind, {
+        pinned: a.pinned,
+        stateChangeSeq: a.changed,
+      }),
+    ),
+  );
 }
 
 /**

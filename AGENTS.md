@@ -45,10 +45,11 @@ npm run build
 
 ## Runtime smoke test
 
-The daemon requires a running herdr socket. When that integration is available, run:
+With the Herdr app running:
 
 ```sh
-npm run dev
+npm run e2e
 ```
 
-Confirm that the process starts, renders its status row to stdout, and exits cleanly on `SIGINT` or `SIGTERM`. If herdr is unavailable, report the runtime smoke test as environment-blocked; still run the required static checks and test suite.
+Every check must pass. If Herdr is unavailable, say so and still run the
+required checks and test suite.

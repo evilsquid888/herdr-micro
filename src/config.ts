@@ -25,7 +25,7 @@ export type ColorConfig = Record<(typeof COLOR_KEYS)[number], string>;
 
 export const DIAL_MODES = ['workspaces', 'agents', 'harness'] as const;
 export const CONTROL_ACTIONS = [
-  'popup',
+  'attention',
   'escape',
   'tab-prev',
   'tab-next',
@@ -63,6 +63,8 @@ export type Config = {
   /** The second layer. Resolved in src/harness/config.ts, which owns its shape. */
   harness: HarnessConfig;
   metricsEnabled: boolean;
+  /** Bring the Herdr window forward when an agent key is pressed. */
+  raiseWindow: boolean;
 };
 
 export const DEFAULT_CONFIG: Config = Object.freeze<Config>({
@@ -75,12 +77,12 @@ export const DEFAULT_CONFIG: Config = Object.freeze<Config>({
   controls: {
     dialModeOrder: ['workspaces', 'agents', 'harness'],
     buttons: {
-      ACT06: 'popup',
+      ACT06: 'attention',
       ACT07: 'escape',
       ACT08: 'tab-prev',
       ACT09: 'tab-next',
-      // The two switches under the wide keycap. Reserved for dictation, which
-      // has not landed yet -- bind them yourself in the meantime.
+      // The two switches under the wide keycap: dictation, which the pad types
+      // by itself. See `setup`.
       ACT10: 'none',
       ACT11: 'none',
       ACT12: 'enter',
@@ -101,6 +103,7 @@ export const DEFAULT_CONFIG: Config = Object.freeze<Config>({
   },
   harness: DEFAULT_HARNESS_CONFIG,
   metricsEnabled: true,
+  raiseWindow: true,
 });
 
 /**
@@ -144,8 +147,9 @@ export async function loadConfig(log: Logger, path = CONFIG_PATH): Promise<Confi
       'enabled',
       DEFAULT_CONFIG.metricsEnabled,
       log,
-      (v): v is boolean => typeof v === 'boolean',
+      isBoolean,
     ),
+    raiseWindow: pick(controls, 'raise_window', DEFAULT_CONFIG.raiseWindow, log, isBoolean),
   };
 
   log.info('config loaded', { path });
@@ -208,6 +212,10 @@ function isDialModeOrder(v: unknown): v is DialMode[] {
 }
 
 const isDialMode = oneOf(DIAL_MODES);
+
+function isBoolean(v: unknown): v is boolean {
+  return typeof v === 'boolean';
+}
 
 /** Unset means "show the dial mode", so absent is a value here rather than a gap. */
 function isHexOrNull(v: unknown): v is string | null {

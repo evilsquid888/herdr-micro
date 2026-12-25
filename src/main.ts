@@ -29,7 +29,7 @@ async function main(): Promise<void> {
   const config = await loadConfig(log);
   const store = new Store(log);
   const metrics = new Metrics(log, undefined, config.metricsEnabled);
-  const client = new HerdrClient(log);
+  const client = new HerdrClient(log, { raiseWindow: config.raiseWindow });
   const pad = new CreatorMicro(log);
   const counters: Counters = { eventsIn: 0, repaints: 0 };
 
@@ -38,10 +38,16 @@ async function main(): Promise<void> {
   // The callback only ever runs later, so the cycle is in the types, not in time.
   let layer: HarnessLayer | null = null;
 
+  // Focus is only worth asking the app about while something acts on it.
+  const latch = (on: boolean) => {
+    layer?.setLatched(on);
+    client.watchFocus(on && layer !== null);
+  };
+
   const controls = new PadControls(client, store, config.controls, log, (mode) => {
     // `harness` is a dial mode like any other from PadControls' side; that it
     // latches a whole second layer is knowledge that lives here.
-    layer?.setLatched(mode === 'harness');
+    latch(mode === 'harness');
     // The layer paints its own ring while latched, and would be overpainted here.
     if (mode !== 'harness') {
       paint(pad.setAmbientLighting(ambientLighting(config, mode)), 'dial ring update', log);
@@ -72,7 +78,7 @@ async function main(): Promise<void> {
   store.on('changed', makePainter(pad, config, log, counters));
 
   wireClientToStore(client, store, {
-    onFrame: () => {
+    onUpdate: () => {
       counters.eventsIn++;
     },
     onDisconnected: (reason) => log.warn('disconnected, painting idle', { reason }),
@@ -103,7 +109,7 @@ async function main(): Promise<void> {
   // mode-change callback fires for it, so an order starting at `harness` needs
   // latching by hand -- and latching resolves the focused harness, which cannot
   // work against a client that has not started.
-  layer?.setLatched(controls.dialMode === 'harness');
+  latch(controls.dialMode === 'harness');
 
   pad.start();
 }

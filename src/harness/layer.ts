@@ -2,7 +2,7 @@ import type { Config, Direction } from '../config.js';
 import { ArrowStick } from '../hardware/joystick.js';
 import type { PadInput } from '../hardware/protocol.js';
 import type { HerdrClient } from '../herdr/client.js';
-import { type AgentStatus, Key, PageKey } from '../herdr/rpc.js';
+import { type AgentStatus, Key } from '../herdr/rpc.js';
 import { type Logger, reason } from '../log.js';
 import { harnessFor, isControlKey } from './registry.js';
 import type { Control, SendableEffect } from './types.js';
@@ -17,7 +17,7 @@ export type RingState = string | null;
 /** The slice of the client this layer needs. Narrow so the tests can stand in. */
 export type LayerClient = Pick<
   HerdrClient,
-  'agentList' | 'currentPaneId' | 'sendTextToPane' | 'sendKeysToPane'
+  'agentList' | 'currentPaneId' | 'submitToPane' | 'sendKeysToPane'
 >;
 
 /**
@@ -166,13 +166,11 @@ export class HarnessLayer {
     // stick and Enter rather than in `Harness.controls`.
     if (input.kind === 'dial') {
       if (input.action === 'click') return false;
-      // Raw bytes rather than a named key: herdr's send_keys vocabulary has no
-      // page key, so this is the only way to page a pane. See PageKey.
-      const page = input.action === 'clockwise' ? PageKey.up : PageKey.down;
-      const text = page.repeat(this.config.harness.scrollSteps);
+      const page = input.action === 'clockwise' ? Key.pageUp : Key.pageDown;
+      const keys = Array<string>(this.config.harness.scrollSteps).fill(page);
       // Queued like every other effect, so a page cannot overtake the arrow or
       // the command in front of it.
-      this.enqueue({ via: 'text', text }, 'scroll', null);
+      this.enqueue({ via: 'keys', keys }, 'scroll', null);
       return true;
     }
 
@@ -536,10 +534,7 @@ export class HarnessLayer {
 
   private async send(effect: SendableEffect, paneId: string): Promise<void> {
     if (effect.via === 'keys') return this.client.sendKeysToPane(paneId, effect.keys);
-    if (effect.via === 'text') return this.client.sendTextToPane(paneId, effect.text);
-
-    await this.client.sendTextToPane(paneId, effect.command);
-    await this.client.sendKeysToPane(paneId, [Key.enter]);
+    return this.client.submitToPane(paneId, effect.command);
   }
 
   /**

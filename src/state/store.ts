@@ -1,11 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type {
-  AgentInfo,
-  AgentStatus,
-  PaneInfo,
-  SessionSnapshot,
-  WorkspaceInfo,
-} from '../herdr/rpc.js';
+import type { AgentInfo, AgentStatus, WorkspaceInfo } from '../herdr/rpc.js';
 import type { Logger } from '../log.js';
 
 export const SLOT_COUNT = 6;
@@ -29,6 +23,9 @@ export type Agent = {
   /** herdr's agent kind: claude, omp, pi, ... */
   kind: string;
   status: AgentStatus;
+  pinned: boolean;
+  /** When it last changed status; larger is more recent. */
+  changed: number;
   /**
    * Non-null exactly while an `unknown` is being held. This one field is the
    * entire settling state -- the "already settling" guard, the pending timer,
@@ -59,6 +56,19 @@ export function labelFor(a: Agent): string {
   return `${a.workspaceLabel}/${a.kind}`;
 }
 
+const URGENCY: Record<AgentStatus, number> = {
+  blocked: 4,
+  working: 2,
+  done: 1,
+  idle: 0,
+  unknown: 0,
+};
+
+/** Who gets a key first. A pinned agent yields only to one that needs a person. */
+function urgency(a: Agent): number {
+  return a.pinned ? Math.max(3, URGENCY[a.status]) : URGENCY[a.status];
+}
+
 export type StoreEvents = {
   /** The rendered slot view. Fires only when it actually differs. */
   changed: (view: SlotView[]) => void;
@@ -82,17 +92,17 @@ export declare interface Store {
  *  2. Flicker. herdr reports `unknown` freely during process churn, and
  *     painting it immediately makes keys blink. See applyStatus.
  *
- * Slot position is `order[i]` and nothing else. Keeping no second slot array
- * makes "a key never moves on a status change" structural rather than a rule
- * someone has to remember.
+ * There are usually more agents than keys, so `seat` decides who gets one. The
+ * six that matter most are shown, and an agent that keeps its place in that six
+ * keeps its key: a status change can bring a key a new agent, but never slides
+ * the others along underneath a finger.
  */
 export class Store extends EventEmitter {
   private agents = new Map<string, Agent>();
-  /**
-   * Pane ids in agent.list order, de-duplicated -- a repeated id would occupy
-   * two keys and displace a real agent. Slot N renders order[N].
-   */
+  /** Pane ids in Herdr's order, de-duplicated. */
   private order: string[] = [];
+  /** Slot -> pane id. Only `seat` writes it. */
+  private seats: Array<string | null> = Array(SLOT_COUNT).fill(null);
   /** workspace id -> label. AgentInfo carries only the id. */
   private labels = new Map<string, string>();
   private lastView = '';
@@ -119,7 +129,7 @@ export class Store extends EventEmitter {
   // -------------------------------------------------------------------------
 
   /** Full rebuild. Called on every connect and reconnect; never merge into old state. */
-  applySeed(snapshot: SessionSnapshot): void {
+  applySeed(list: AgentInfo[], workspaces: WorkspaceInfo[]): void {
     this.clearAllSettles();
     this.agents.clear();
     this.labels.clear();
@@ -129,26 +139,8 @@ export class Store extends EventEmitter {
     this.statusSince.clear();
     this.connected = true;
 
-    for (const w of snapshot.workspaces ?? []) this.labels.set(w.workspace_id, w.label);
-
-    // Only panes running an agent get a key.
-    const agentPanes = (snapshot.panes ?? []).filter((p) => p.agent);
-    this.order = [...new Set(agentPanes.map((p) => p.pane_id))];
-
-    for (const p of agentPanes) {
-      if (!this.agents.has(p.pane_id)) {
-        this.agents.set(p.pane_id, this.newAgent(p.pane_id, p.workspace_id, p.agent ?? '?'));
-      }
-    }
-
-    // Status second, so settling sees a fully-built record.
-    for (const p of agentPanes) {
-      const a = this.agents.get(p.pane_id);
-      if (a) this.applyStatus(a, p.agent_status, true);
-    }
-
-    this.warnOverflow();
-    this.notify();
+    for (const w of workspaces) this.labels.set(w.workspace_id, w.label);
+    this.take(list, true);
   }
 
   /** Paint everything idle while the stream is down. Never carry colours across a gap. */
@@ -158,31 +150,29 @@ export class Store extends EventEmitter {
     this.notify();
   }
 
-  private newAgent(paneId: string, workspaceId: string, kind: string): Agent {
+  private newAgent(info: AgentInfo): Agent {
     return {
-      paneId,
-      workspaceId,
-      workspaceLabel: this.labels.get(workspaceId) ?? workspaceId,
-      kind,
+      paneId: info.pane_id,
+      workspaceId: info.workspace_id,
+      workspaceLabel: this.labels.get(info.workspace_id) ?? info.workspace_id,
+      kind: info.agent,
       status: 'idle',
+      pinned: false,
+      changed: 0,
       unknownTimer: null,
     };
   }
 
   // -------------------------------------------------------------------------
 
-  /**
-   * Authoritative membership, order and status, from a periodic `agent.list`.
-   *
-   * This is the only thing that adds or removes keys. Status events are
-   * edge-driven, so an agent that disappears without the lifecycle event we
-   * expected would otherwise leave its key showing the last thing it said,
-   * indefinitely.
-   */
+  /** Authoritative membership, order and status: the whole list, every time. */
   applyAgents(list: AgentInfo[]): void {
+    this.take(list, false);
+  }
+
+  private take(list: AgentInfo[], seeding: boolean): void {
     const incoming = new Set(list.map((a) => a.pane_id));
 
-    // Anything herdr no longer lists has gone, whatever events did or did not arrive.
     for (const paneId of [...this.agents.keys()]) {
       if (!incoming.has(paneId)) this.dropAgent(paneId);
     }
@@ -199,27 +189,24 @@ export class Store extends EventEmitter {
         a.workspaceLabel = this.labels.get(info.workspace_id) ?? info.workspace_id;
         a.kind = info.agent;
       } else {
-        a = this.newAgent(info.pane_id, info.workspace_id, info.agent);
+        a = this.newAgent(info);
         this.agents.set(info.pane_id, a);
       }
 
-      this.applyStatus(a, info.agent_status, false);
+      a.pinned = info.pinned ?? false;
+      a.changed = info.state_change_seq ?? 0;
+      this.applyStatus(a, info.agent_status, seeding);
     }
 
-    // Set iteration is insertion order, so slots follow herdr's own ordering.
     this.order = [...incoming];
 
     this.warnOverflow();
     this.notify();
   }
 
-  /** Workspace labels only. Membership comes from agent.list. */
+  /** Workspace labels only. Membership comes from applyAgents. */
   applyWorkspaces(list: WorkspaceInfo[]): void {
     this.setLabels(list.map((w) => [w.workspace_id, w.label]));
-  }
-
-  renameWorkspace(workspaceId: string, label: string): void {
-    this.setLabels([[workspaceId, label]]);
   }
 
   /** Relabel, then re-derive every agent's label from the map. */
@@ -256,7 +243,7 @@ export class Store extends EventEmitter {
 
     if (overflow > 0 && !this.warnedOverflow) {
       this.warnedOverflow = true;
-      this.log.warn('more agents than slots; extras are not displayed', {
+      this.log.warn('more agents than slots; the least urgent are not displayed', {
         agents: this.order.length,
         slots: SLOT_COUNT,
         hidden: overflow,
@@ -269,47 +256,6 @@ export class Store extends EventEmitter {
   // -------------------------------------------------------------------------
   // Status
   // -------------------------------------------------------------------------
-
-  /**
-   * The low-latency status path: `pane.agent_status_changed` from that pane's
-   * own subscription. Unlike pane.updated it fires for background panes, which
-   * is the only reason the pad works at all.
-   *
-   * Keyed purely on pane id, so two agents in one workspace never contend for
-   * a key.
-   */
-  applyPaneStatus(paneId: string, status: AgentStatus): void {
-    const a = this.agents.get(paneId);
-    if (!a) return; // agent.list decides membership, not status events
-    this.applyStatus(a, status, false);
-    this.notify();
-  }
-
-  /** A closed or exited pane is gone regardless of what agent.list last said. */
-  removePane(paneId: string): void {
-    if (!this.agents.has(paneId)) return;
-    this.dropAgent(paneId);
-    this.order = this.order.filter((id) => id !== paneId);
-    // Closing panes is how an overflow ordinarily clears, so this path has to
-    // re-arm the warning too. Without it `warnedOverflow` stayed latched and
-    // the next overflow was swallowed by the first one having already fired.
-    this.warnOverflow();
-    this.notify();
-  }
-
-  /**
-   * Topology only. `pane.updated` must never set status. It fires for whichever
-   * pane is redrawing -- not necessarily the focused one, and not necessarily
-   * an agent at all -- at ~10 Hz driven by title churn rather than by change,
-   * so a lagging sample could regress a key with no real transition behind it.
-   */
-  applyPane(pane: PaneInfo): void {
-    const a = this.agents.get(pane.pane_id);
-    if (!a || a.workspaceId === pane.workspace_id) return;
-    a.workspaceId = pane.workspace_id;
-    a.workspaceLabel = this.labels.get(pane.workspace_id) ?? pane.workspace_id;
-    this.notify();
-  }
 
   /**
    * Brief `unknown` is noise -- it fires whenever herdr momentarily cannot
@@ -411,12 +357,36 @@ export class Store extends EventEmitter {
   // Output
   // -------------------------------------------------------------------------
 
-  /** Six slots, always. Agents past the sixth are held but not shown. */
+  /**
+   * Give the six most urgent agents a key each. One already seated stays where
+   * it is, and newcomers take the keys that came free, lowest first.
+   */
+  private seat(): void {
+    const place = new Map(this.order.map((id, i) => [id, i]));
+    const top = this.order
+      .flatMap((id) => this.agents.get(id) ?? [])
+      .sort(
+        (a, b) =>
+          urgency(b) - urgency(a) ||
+          b.changed - a.changed ||
+          (place.get(a.paneId) ?? 0) - (place.get(b.paneId) ?? 0),
+      )
+      .slice(0, SLOT_COUNT);
+
+    const shown = new Set(top.map((a) => a.paneId));
+    this.seats = this.seats.map((id) => (id && shown.has(id) ? id : null));
+
+    const seated = new Set(this.seats);
+    const waiting = this.order.filter((id) => shown.has(id) && !seated.has(id));
+    this.seats = this.seats.map((id) => id ?? waiting.shift() ?? null);
+  }
+
+  /** Six slots, always. Agents without a key are held but not shown. */
   view(): SlotView[] {
     const out: SlotView[] = [];
 
     for (let slot = 0; slot < SLOT_COUNT; slot++) {
-      const id = this.order[slot];
+      const id = this.seats[slot];
       const a = id ? this.agents.get(id) : undefined;
 
       out.push(
@@ -438,7 +408,7 @@ export class Store extends EventEmitter {
 
   /** Slot -> agent: what pressing that agent key focuses. See PadControls.handleKey. */
   agentForSlot(slot: number): Agent | null {
-    const id = this.order[slot];
+    const id = this.seats[slot];
     return id ? (this.agents.get(id) ?? null) : null;
   }
 
@@ -447,6 +417,7 @@ export class Store extends EventEmitter {
    * Every mutation above calls this, so most of them cost nothing.
    */
   private notify(): void {
+    this.seat();
     const view = this.view();
     const key = JSON.stringify(view);
 

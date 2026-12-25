@@ -1,28 +1,19 @@
-# herdr-micro
+# herdr-micro for herdr-core
 
-[![CI](https://github.com/jkirkpatrick24/herdr-micro/actions/workflows/ci.yml/badge.svg)](https://github.com/jkirkpatrick24/herdr-micro/actions/workflows/ci.yml)
+Agent status lights and controls for the [Herdr](https://herdr.dev) desktop app
+on a Work Louder Creator Micro 2 Pro.
 
-Ambient agent-status surface for [herdr](https://herdr.dev) on a Work Louder
-Creator Micro 2 Pro. Six keys show the live state of six herdr *agents*; a
-blocked agent holds steady amber and can be focused or interrupted from the
-pad.
-
-Keys are agents, not workspaces: a workspace routinely holds more than one
-agent, and collapsing them onto a single key masked one agent's status with
-another's. Slot labels read `workspace/kind`, matching herdr's sidebar rows.
-
-Status: **hardware integration complete**. The daemon connects to the Creator
-Micro 2 over HID, mirrors six agent slots to the key LEDs, and reconnects when
-the pad is unplugged.
+A fork of [jkirkpatrick24/herdr-micro](https://github.com/jkirkpatrick24/herdr-micro),
+which does this for the original terminal Herdr. This one speaks to herdr-core
+(`hc`) and the desktop app instead, so agents on every machine you have added
+with `hc machine add` get a key too. Tested on Windows 11 with hc 0.1.23. macOS
+should work and is not tested yet.
 
 ## Layout
 
-Thirteen keys, a clickable dial and a planar joystick. The names are the legend
-printed on the pad, and the same names the config file binds:
-
 ```
    ┌───────┬───────┬───────┬───────┐
-   │   ◎   │ AG00  │ AG01  │   ✛   │     ◎  dial      ✛  joystick
+   │   ◎   │ AG01  │ AG00  │   ✛   │     ◎  dial      ✛  joystick
    ├───────┼───────┼───────┼───────┤
    │ AG02  │ AG03  │ AG04  │ AG05  │
    ├───────┼───────┼───────┼───────┤
@@ -32,150 +23,50 @@ printed on the pad, and the same names the config file binds:
    └───────────────┴───────────────┘
 ```
 
-| Key | Bound to | Lit by the daemon |
-| --- | --- | --- |
-| `AG00`–`AG05` | Focus that slot's agent pane | Yes -- agent status |
-| `ACT06` | Toggle the agent popup | No |
-| `ACT07` | Send `Esc` to the focused pane | No |
-| `ACT08` / `ACT09` | Previous / next tab | No |
-| `ACT10` / `ACT11` | Hold to dictate -- holds right `Cmd` at macOS | No |
-| `ACT12` | Send `Enter` to the focused pane | No |
-| Dial | Turn navigates, click cycles mode (harness included) | Ambient ring shows the mode |
-| Joystick | Focus the pane in that direction; arrow keys inside the harness layer | No |
+| Key | Does |
+| --- | --- |
+| `AG00`-`AG05` | Show an agent's status; press to jump to it |
+| `ACT06` | Jump to an agent that needs you or has finished; again for the next |
+| `ACT07` | Esc |
+| `ACT08` / `ACT09` | Previous / next tab |
+| `ACT10` / `ACT11` | Whatever your first layer has on the wide key, such as dictation |
+| `ACT12` | Enter |
+| Dial | Turn to move through spaces or agents; click to change which |
+| Joystick | Move between panes |
 
-`ACT10` and `ACT11` are the two switches under the single wide keycap, so a
-press lands on one or the other; both carry the same keycode, so either switch
-does the same thing. They are the exception on the pad: they type a key at
-macOS instead of driving the daemon, which is what makes them usable as a
-dictation hotkey -- see [Dictation](#dictation). The six agent keys are fixed,
-and of the rest only `ACT06`--`ACT09` and `ACT12` are bindable.
+| Key light | Meaning |
+| --- | --- |
+| Amber, steady | Needs you: blocked, or stopped on an error |
+| Blue, breathing | Working |
+| Green, steady | Finished, and you have not looked yet |
+| Dim | Idle |
+| Off | No agent |
 
-The key LEDs carry the status. Resting states are dimmed to a quarter
-brightness so a working or blocked key stands out across the room. The glyph is
-what the stdout row prints; the popup spells the status out instead, tinted
-from its own terminal-legible palette rather than these key colours:
+These are the statuses the Herdr app shows, by the same rule.
 
-| Status | Glyph | Key LED | Meaning |
-| --- | --- | --- | --- |
-| `working` | `▶` | blue `#1E5AA8`, breathing | The agent is running |
-| `blocked` | `!` | amber `#C87A0A`, steady | Waiting on a human |
-| `done` | `✓` | green `#1E8A3C`, steady | Idle after unseen background work |
-| `idle` | `·` | `#302820`, dimmed | Nothing to do |
-| `unknown` | `?` | borrows idle, dimmed | Unclassified, and transient |
-| empty slot | `-` | off | No agent in this slot |
+With more than six agents, keys go to the ones that need you, then pinned,
+working, finished and idle ones, most recent first. An agent that keeps its key
+never moves to another. A sub-agent gets a key only while it needs you.
 
-Breathing is the one moving state, and it marks `working` rather than
-`blocked`: a blocked agent is the one you want to read at a glance, not chase
-around a pulse. `unknown` is the only status with no colour of its own -- it
-means unclassified, never an error, so it borrows idle's rather than inventing
-an alarm colour. A brief `unknown` holds the previous colour and a sustained
-one settles to idle after 2s, so it rarely reaches the keys at all.
+## Set up
 
-The dial cycles `workspaces → agents → harness`; rotation navigates the active
-mode and clicking changes mode. The third is
-[the harness layer](#the-harness-layer), which is a context rather than a
-list: rotation there pages the focused pane, and the keys act on the agent.
-Agent navigation is ordered by how much attention the agent needs (`blocked` →
-`done` → `working` → `idle`), so one turn from anywhere reaches whatever is
-blocked. The joystick focuses the adjacent pane in the direction moved. The
-ambient ring -- the underglow beneath the pad -- carries the mode, so what the
-dial is about to do is readable before it is turned: Shopify green in workspace
-mode, blue in agent mode, and in harness mode the colour of whichever harness
-is focused. All of them are configurable, and a static colour replaces the
-indicator entirely.
+Needs Node 22 or later, Herdr, and the pad on USB. **Close the Work Louder Input
+app first**, and keep it closed while this runs: two programs driving the pad
+garble each other.
 
-The daemon renders the six slots as a text row on stdout and logs transitions
-and control failures to stderr, so the row stays parseable on its own.
+```sh
+npm ci --ignore-scripts
+npm run build
+npm run setup              # shows what would change on the pad
+npm run setup -- --write   # does it
+npm start
+```
 
-## The pad layer
-
-`layout/herdr-micro.layers.json` is the layer this project expects the pad to
-be running, exported from Work Louder's Layers editor. Import it there to
-reproduce the bindings; the daemon itself never reads the file.
-
-Nearly every key, the encoder and the joystick bind to OpenAI vendor keycodes
-(`KV_OAI_AG00`--`AG05`, `KV_OAI_ACT06`--`ACT09`, `KV_OAI_ACT12`,
-`KV_OAI_ENC_*`, and a `"type": "VENDOR"` joystick). A key bound this way emits
-a `v.oai.hid` vendor report on the raw HID interface instead of a keystroke, so
-the pad drives the daemon without typing into whatever window is focused.
-
-The two dictation keys are the exception, and they invert that reasoning:
-reaching macOS is the entire point, so they carry a stock keycode instead. See
-[Dictation](#dictation).
-
-Stock keycodes work too, and `src/hardware/protocol.ts` decodes both off the
-same handle. `parseStandardInput` maps HID usages `0x04`--`0x09` onto
-`AG00`--`AG05` and `0x0a`--`0x10` onto `ACT06`--`ACT12` -- `KC_A` through
-`KC_M`, in order -- and reads the dial from the consumer usages for volume up,
-volume down and play/pause. The joystick is a radial notification either way
-(`kb.radial` under stock firmware, `v.oai.rad` here) and is configured by the
-layer's `joystick` block rather than by a keycode. So a layer built entirely
-from stock keycodes drives everything, and stays editable in the Layers web
-editor. What it costs is that the keys also type their letters into the
-focused window, which is what the vendor codes exist to avoid.
-
-The same vendor namespace is why the Layers web editor blurs the layer and
-says to use the ChatGPT app: it will import and flash the file, but it will
-not edit a layer whose keycodes it does not own. Edit the JSON here and
-re-import.
-
-The export carries no `lights` block, so importing it leaves the backlight and
-underglow as they were. The daemon drives the key LEDs and the ambient ring
-over the vendor protocol regardless of what the layer stores.
-
-### Dictation
-
-`ACT10`/`ACT11` are a push-to-talk hotkey for whatever dictation app you run.
-Hold the wide keycap, speak, release: the app fills the focused pane's input
-box, and `ACT12` sends it. Nothing routes through herdr -- the text lands
-wherever the cursor already is, which is the pane you are looking at.
-
-The daemon has no dictation feature and needs none, so the key is generic
-rather than fixed. Any stock keycode works that
-
-1. types nothing visible, since stock keycodes do reach the focused window,
-2. stays clear of HID usages `0x04`--`0x10`, or the daemon reads it as a real
-   pad key, and
-3. your dictation app accepts as a hold-to-talk hotkey.
-
-The layer ships `KC_RGUI` -- right `Cmd`. A modifier satisfies the second
-condition by construction rather than by choosing a spare usage: `parseKeyboard`
-reads the keycode array with `report.subarray(3)`, so the modifier byte at
-index 1 is never looked at, and a modifier held on its own leaves an all-zero
-key array. The daemon does not decline the press; it never sees one. An
-ordinary key works too, and is declined rather than unseen: `standardKeyName`
-names anything outside `0x04`--`0x10` as `HID_xx`, the harness layer passes on
-it, and `PadControls` falls through to `'none'`. Either way, change both
-entries in the fourth row of `layout.base` and re-import.
-
-Both switches carry the same keycode on purpose -- a press lands on one or the
-other, and a keyboard report carries a given modifier bit or usage once however
-many switches hold it, so there is no double-trigger.
-
-Then point the dictation app at the same key. Wispr Flow ships its
-push-to-talk on `fn`, which the pad cannot send at all -- macOS reads `fn` off
-Apple's own vendor usage page rather than as an ordinary keycode -- so it has
-to be rebound: hold the wide keycap while Flow is listening for a new shortcut.
-Flow stores shortcuts as macOS virtual keycodes under `prefs.user.shortcuts` in
-`~/Library/Application Support/Wispr Flow/config.json`, where `63` is `fn` and
-`54` is right `Cmd`, which is the quickest way to confirm the rebind took.
-MacWhisper and superwhisper take the same key through their own hotkey
-settings. Turn off anything that appends a line break or submits for you, so
-the transcript lands in the input box without sending.
-
-Press and hold dictates; a double tap locks recording on. Giving both switches
-the same keycode is what makes the double tap survive landing on one switch and
-then the other.
-
-What a modifier costs is that it stays live while held: anything typed on the
-real keyboard mid-dictation arrives as a `Cmd` chord, and `Cmd`-`W` is a real
-thing to hit by accident. An ordinary key avoids the question if that ever
-bites.
-
-Dictated text arrives as a clipboard paste, so the terminal wraps it in
-bracketed paste and a newline mid-transcript cannot submit early. That is the
-reason not to route dictation through `pane.send_text` instead, which writes to
-the pty unwrapped -- see the note above `PageKey` in `src/herdr/rpc.ts`.
+`setup` puts the Herdr layer on layer 2 (`--layer N` for another) and touches
+nothing else. It refuses to replace a layer that has keys on it unless given
+`--force`, saves a backup under `~/.local/state/herdr-micro/keymap-backups`, and
+reads the result back. `npm run setup -- --restore <backup> --write` undoes it.
+The pad has to be on that layer for the lights and keys to work.
 
 ## The harness layer
 
@@ -208,7 +99,7 @@ re-aim the layer, is what `AG00`-`AG05` and the tab keys are for.
 
 Those three plus whatever the harness binds are the whole claim. Everything
 else keeps its meaning: the dial click still cycles modes, and
-`ACT06`/`ACT07`/`ACT09` still open the popup, send Esc and change tab. A mode
+`ACT06`/`ACT07`/`ACT09` still jump to who needs you, send Esc and change tab. A mode
 you sit in has no business killing the rest of the pad for as long as it is
 selected.
 
@@ -264,8 +155,8 @@ A picker holds the pad until you end it. There are four ways out, and two of
 them cannot be configured away: the dial click commits and an agent key
 abandons it on the way past, while the keys bound to `enter` and `escape`
 commit and cancel. The focus moving by any other route ends it too -- from the
-keyboard, or from another herdr client -- because herdr says when that happens
-and the layer acts on whatever is focused.
+keyboard, or from the mouse -- because the
+bridge watches the app's focus while the layer is up.
 
 While a picker is open it swallows every key except the agent keys, the two it
 drives the list with, and the stick. That is not tidiness: `ACT07` would
@@ -285,74 +176,10 @@ dial click is one of them, clicking round to another mode ends the picker on
 the first click and changes mode on the one after.
 
 Two things the layer does not do. It never verifies that the picker actually
-opened -- it assumes, and `pane.wait_for_output` is the principled fix but it is
-screen-scraping, which is what herdr's own fallback detection does badly. And it
+opened -- it assumes. And it
 does not light the keys with the layer's legend, so the agent keys go on showing
 agent status while it is held; whether the pad's `v.oai.thstatus` ids even
 address the `ACT` keys is untested.
-
-## The popup
-
-This repository is itself a herdr plugin. `herdr-plugin.toml` declares the
-build, the daemon as a startup command, and a popup pane (`keys`) rendered by
-`dist/popup.js`. `ACT06` closes an open popup, else opens that pane, else
-falls back to a herdr notification when the plugin is not installed.
-
-The popup takes no input but `q`, `Esc` or `Ctrl-C`, all of which close it.
-Esc means a lone Esc: an arrow key arrives with the same first byte and is
-ignored, so a stray cursor key -- or a paste into the pane underneath -- does
-not close the panel.
-
-## Run
-
-Installed as a plugin, herdr runs the commands in `herdr-plugin.toml` itself.
-To run the daemon directly:
-
-```sh
-npm install
-npm run build
-node dist/main.js
-```
-
-`npm run dev` builds and runs in one step. Disable the plugin first if it is
-installed, or you will be running two daemons:
-
-```sh
-herdr plugin disable jkirkpatrick24.herdr-micro
-```
-
-herdr starts the plugin's daemon with the session, and the pad is opened
-non-exclusively, so a second copy opens it quite happily and then cannot write
-to it -- `IOHIDDeviceSetReport failed ... not permitted` on every paint, from
-whichever instance lost. Both copies also subscribe to herdr and both append to
-`metrics.jsonl`, so every transition is recorded twice. The daemon now gives up
-a handle it cannot write to after three consecutive rejected writes and
-re-enumerates on a backoff, but the fix is to run one of them.
-
-macOS gates the pad behind Input Monitoring, granted per calling process.
-Without it the open fails outright -- no lighting and no input, just
-`Creator Micro unavailable` in the log and a retry every few seconds, with the
-status row still going to stdout. `node tools/hid-probe.mjs` says which barrier
-is being hit.
-
-Linux gates it on the hidraw node's permissions instead, and the same symptom
-means the same thing: the enumeration finds the pad and the open is refused.
-Grant it with a udev rule at `/etc/udev/rules.d/70-herdr-micro.rules`:
-
-```
-KERNEL=="hidraw*", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="8298", TAG+="uaccess"
-```
-
-Then `sudo udevadm control --reload-rules && sudo udevadm trigger`, and replug
-the pad. `uaccess` hands the device to whoever is logged in at the seat, which
-is what you want on a desktop; a fixed `GROUP="plugdev", MODE="0660"` is the
-alternative for a headless box. The vendor and product ids must be lower-case
-hex, and they are the same two constants `hardware/protocol.ts` matches on.
-
-Linux support is CI-verified but not hardware-verified: the suite runs against
-a fake HID backend on both platforms, and nobody has yet driven a real pad from
-Linux. The daemon needs node-hid's hidraw backend there rather than libusb,
-which is the default -- see the note above `nodeHid` in `hardware/device.ts`.
 
 ## Configuration
 
@@ -376,10 +203,11 @@ agents = "#2C6ECB"
 harness = "#8A6A4F"
 
 [controls]
+raise_window = true
 dial_mode_order = ["workspaces", "agents", "harness"]
 
 [controls.bindings]
-ACT06 = "popup"
+ACT06 = "attention"
 ACT07 = "escape"
 ACT08 = "tab-prev"
 ACT09 = "tab-next"
@@ -416,25 +244,19 @@ enabled = true
 - **`dial_mode_order`** is the modes to cycle through, in order, with no
   repeats. It does not have to name them all -- omitting one is how you drop a
   mode you never use. The first entry is the mode at startup.
-- **Button actions**: `popup`, `escape`, `tab-prev`, `tab-next`, `enter`,
-  `none`. The agent keys are fixed. `ACT10`/`ACT11` are listed above because
-  they are still the defaults, but they are inert while the layer binds them to
-  `KC_RGUI`: the press reaches macOS as a [dictation](#dictation) hotkey and
-  never arrives as `ACT10`. That leaves `ACT06`--`ACT09` and `ACT12` bindable.
+- **`raise_window`** brings the Herdr window forward when an agent key is
+  pressed.
+- **Button actions**: `attention`, `escape`, `tab-prev`, `tab-next`, `enter`,
+  `none`. The agent keys are fixed. `ACT10`/`ACT11` type
+  whatever the pad's layer gives them, so binding them here does nothing.
 - **Joystick actions**: `pane` or `none`.
 - **`[harness] enabled`** turns the second layer off entirely: the layer is
   never constructed, and `harness` is dropped from `dial_mode_order` so the
   dial has no detent that does nothing. Scrolling goes with it -- it is a
   control of that layer.
-- **Upgrading:** `scroll_steps` moved from `[controls]` to `[harness]`, and the
-  `scroll` dial mode became `harness`. An old `[controls] scroll_steps` is an
-  unknown key now and is ignored silently; an old `dial_mode_order` naming
-  `scroll` is rejected loudly and falls back to the default order.
 - **`[harness] scroll_steps`** is pages per dial detent, 1–12. Scrolling sends
-  Page Up/Page Down to the focused pane as raw terminal input, because herdr's
-  `pane.send_keys` vocabulary has no page key -- so what scrolls is whatever
-  the application in that pane does with those keys, not herdr's own
-  scrollback.
+  Page Up/Page Down to the focused terminal, so what scrolls is up to the
+  program in it.
 - **`[harness.underglow]`** is the ring while the layer is up. `active` is the
   fallback for a harness with no colour of its own, and what shows during the
   round trip before the harness is known; a recognised harness overrides it.
@@ -443,13 +265,8 @@ enabled = true
 
 ## Environment
 
-The daemon finds herdr's socket in this order, logging which branch it took --
-the wrong socket connects, seeds nothing, and looks healthy:
-
-- `HERDR_SOCKET_PATH`, used verbatim.
-- `HERDR_SESSION`: tries `~/.config/herdr/sessions/<name>/herdr.sock`, then
-  `herdr session list`. `HERDR_BIN_PATH` overrides the binary used for that.
-- Otherwise `~/.config/herdr/herdr.sock`.
+`hc` and `herdr-app` are looked for in their install folders and then on `PATH`.
+`HERDR_MICRO_HC` and `HERDR_MICRO_APP` name them outright.
 
 ## Metrics
 
@@ -460,98 +277,26 @@ does an agent block, and for how long" is answerable later. Writes are
 fire-and-forget, and one failure disables metrics for the rest of the run.
 Set `enabled = false` under `[metrics]` to turn it off.
 
+## How it works
+
+- One `hc events --json` runs all the time. `src/hc/world.ts` folds it into
+  agents, following herdr-core's event rules and herdr-app's `herdr.seen` label.
+- `src/state/store.ts` decides who gets a key and drops repaints that change
+  nothing.
+- Presses run `herdr-app do ...` and `hc keys` / `hc send`. No shell is involved
+  and nothing listens on the network.
+
 ## Tests
 
 ```sh
-npm test               # vitest run
-npm run test:watch     # vitest, watching
-npm run test:coverage  # vitest run --coverage (text + lcov + html in coverage/)
+npm test                    # unit tests, nothing real needed
+npm run e2e                 # against the Herdr that is running now
+npm run e2e -- --machine box
 ```
 
-Tests are authored in TypeScript and Vitest runs them straight from source, so
-no build step stands between an edit and a result; `npm run typecheck` still
-type-checks every fixture against the real `rpc.ts` types. Helpers live in
-`src/testing/` and are excluded from both the production build
-(`tsconfig.build.json`) and the coverage report.
+`e2e` opens a space called "pad test" with fake agents, walks them through every
+state, presses the keys in software and closes the space again. Your view jumps
+around for a few seconds while it runs. It does not need the pad.
 
-Coverage thresholds are enforced (85% statements/functions/lines, 80%
-branches), so a drop fails the run instead of only showing in the summary.
-They sit under the current numbers deliberately: a bar set at the exact current
-value fails on any honest refactor that adds an unexercised guard.
-
-`src/testing/fake-herdr.ts` is a real unix-socket server rather than a stubbed
-transport. The load-bearing facts under test are properties of the transport
-itself (one request per connection; frames batched into the ack chunk), and a
-stubbed `connect` would only assert against its own bookkeeping.
-
-## Diagnostics
-
-Three probes in `tools/`, run with plain `node`:
-
-- **`herdr-probe.mjs`** re-runs every measured claim below. Read-only; it never
-  focuses a pane, sends keys, or changes session state. `--watch <seconds>`
-  also watches for status changes. Honours `HERDR_SOCKET_PATH`.
-- **`hid-probe.mjs`** enumerates the pad's HID collections and listens for
-  input reports (`LISTEN_MS` sets the window). Never writes to the device. Run
-  it as your user, then under `sudo`, to tell a TCC denial from a permissions
-  one.
-- **`led-probe.mjs`** *writes* to the pad: a blue ambient test and a red
-  Agent-Key-0 test. The changes are temporary firmware state, restorable
-  through Work Louder Input. Run it from a plain terminal tab, not inside
-  herdr: TCC attribution follows process ancestry, and herdr's server is a
-  detached daemon that predates the Input Monitoring grant.
-
-## herdr API notes
-
-These were measured against herdr 0.8.2 / protocol 20 and shape the whole
-design. See `src/herdr/rpc.ts`, which is the only file naming API methods.
-Re-run every claim below with `node tools/herdr-probe.mjs` -- it is read-only
-and never changes session state.
-
-- **One request per connection.** The second request is never answered *and*
-  the server closes the connection, taking any live subscription with it.
-  Measured: a subscription socket sent a second request at t=3000ms and was
-  closed at t=3095ms, while an identical control socket stayed open. So a
-  subscription is a connection, a snapshot needs its own, and reusing a socket
-  does not degrade gracefully -- it drops the stream.
-- **`pane.updated` covers one redrawing pane, not the focused one.** It fires
-  on any pane metadata change; an agent animating a spinner in its terminal
-  title produces ~10 a second. Measured: 75 events in 8s, all for a single
-  pane, none for the other eight -- and that pane was *not* the focused one.
-  It is not a status source.
-- **`pane.agent_status_changed` is the real status signal.** Change-driven,
-  reliable for background panes, and requires a `pane_id` -- so the daemon
-  holds one subscription per agent pane.
-- **`workspace.updated` never fires on agent-status change**, despite
-  `WorkspaceInfo` carrying an `agent_status` field. Do not derive colour from
-  it; it looks right in a snapshot test and then never updates.
-- **Statuses are `idle | working | blocked | done | unknown`.** There is no
-  `error`. `done` is idle reached after *unseen* background work.
-- **No `createdAt` anywhere.** Slot order follows sidebar order.
-- **Membership and order come from `workspace.list`, not from events.** The
-  list is authoritative; the events are only triggers to re-read it. This was
-  originally justified by an out-of-order replay of historical workspace events
-  on subscribe -- *that replay is unreproduced on 0.8.2*: subscribing to all
-  four lifecycle events with three live workspaces replayed nothing. The
-  re-read is kept anyway, on the weaker but sufficient grounds that the list is
-  authoritative and membership changes are rare.
-- **Several panes share one status subscription.** `events.subscribe` accepts
-  many `pane.agent_status_changed` entries on one connection and delivers for
-  all of them, so the daemon holds two sockets -- topology and status -- rather
-  than one per agent. A pane cannot be *added* to a live subscription, so the
-  status socket is rebuilt whenever the agent set changes; the `agent.list`
-  refresh that triggers the rebuild carries authoritative statuses, which is
-  what covers the gap.
-
-## Agent integrations
-
-Status is only authoritative for agents started *after* the herdr integration is
-installed:
-
-```sh
-herdr integration install omp
-herdr integration install claude
-herdr integration install pi
-```
-
-Without them herdr falls back to screen-scraping, which misclassifies freely.
+`tools/hid-probe.mjs` lists the pad's HID interfaces and listens to it.
+`tools/led-probe.mjs` lights it, until the next repaint.

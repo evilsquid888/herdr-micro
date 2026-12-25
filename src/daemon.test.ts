@@ -18,7 +18,7 @@ import type { PadInput } from './hardware/protocol.js';
 import type { Logger } from './log.js';
 import { Store } from './state/store.js';
 import { fakeHid, padDeviceInfo } from './testing/fake-pad.js';
-import { pane, silentLogger, snapshot, workspace } from './testing/fixtures.js';
+import { agent, setStatus, silentLogger, workspace } from './testing/fixtures.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /;
 
@@ -128,9 +128,7 @@ test('the painter writes a status row per repaint and counts it', () => {
   const store = new Store(silentLogger);
   const painter = makePainter(pad, DEFAULT_CONFIG, log, counters, write);
 
-  store.applySeed(
-    snapshot([workspace('w1', 'fix-auth')], [pane('w1:p1', 'w1', { agent: 'claude' })]),
-  );
+  store.applySeed([agent('w1:p1', 'w1', 'idle')], [workspace('w1', 'fix-auth')]);
   painter(store.view());
   painter(store.view());
 
@@ -167,10 +165,8 @@ test('an attached pad is painted with the configured colours', async () => {
   const { hid, pad } = attachedPad();
   pad.start();
   const store = new Store(silentLogger);
-  store.applySeed(
-    snapshot([workspace('w1', 'fix-auth')], [pane('w1:p1', 'w1', { agent: 'claude' })]),
-  );
-  store.applyPaneStatus('w1:p1', 'blocked');
+  store.applySeed([agent('w1:p1', 'w1', 'idle')], [workspace('w1', 'fix-auth')]);
+  setStatus(store, 'w1:p1', 'blocked');
 
   makePainter(pad, DEFAULT_CONFIG, log, { eventsIn: 0, repaints: 0 }, write)(store.view());
   await delay(5);
@@ -197,10 +193,8 @@ test('a pad appearing is announced and lit from current state, not left dark', a
   const pad = new CreatorMicro(silentLogger, { hid: hid.backend, retryMs: 5 });
   const store = new Store(silentLogger);
   wirePad(pad, controlSurface(), store, DEFAULT_CONFIG, log);
-  store.applySeed(
-    snapshot([workspace('w1', 'fix-auth')], [pane('w1:p1', 'w1', { agent: 'claude' })]),
-  );
-  store.applyPaneStatus('w1:p1', 'working');
+  store.applySeed([agent('w1:p1', 'w1', 'idle')], [workspace('w1', 'fix-auth')]);
+  setStatus(store, 'w1:p1', 'working');
 
   // The pad is plugged in after the daemon is already running and already
   // knows the state; without this it would sit dark until the next repaint,

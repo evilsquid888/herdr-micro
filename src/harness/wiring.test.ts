@@ -8,9 +8,8 @@ import { PadControls } from '../hardware/controls.js';
 import { CreatorMicro } from '../hardware/device.js';
 import { ambientLighting, ringLighting } from '../hardware/lighting.js';
 import type { PadInput } from '../hardware/protocol.js';
-import { HerdrClient } from '../herdr/client.js';
 import { Store } from '../state/store.js';
-import { startFakeHerdr } from '../testing/fake-herdr.js';
+import { fakeHerdr } from '../testing/fake-herdr.js';
 import { fakeHid, padDeviceInfo } from '../testing/fake-pad.js';
 import { agent, silentLogger } from '../testing/fixtures.js';
 import { HarnessLayer, type LayerClient } from './layer.js';
@@ -19,7 +18,7 @@ import { attachFocusEvents, attachHarnessLayer, harnessSurface } from './wiring.
 const client: LayerClient = {
   agentList: async () => [],
   currentPaneId: async () => null,
-  sendTextToPane: async () => {},
+  submitToPane: async () => {},
   sendKeysToPane: async () => {},
 };
 
@@ -33,17 +32,9 @@ function layerOn(rings: Array<string | null>): HarnessLayer {
 }
 
 test('the stick changes hands with the layer, and neither side replays a held push', async (t) => {
-  const fake = await startFakeHerdr({ currentPane: 'w1:p1' });
-  t.onTestFinished(() => fake.stop());
-  const herdr = new HerdrClient(silentLogger, {
-    socketPath: fake.path,
-    ackTimeoutMs: 200,
-    requestTimeoutMs: 400,
-    refreshIntervalMs: 60_000,
-  });
-  t.onTestFinished(() => herdr.stop());
-  await herdr.start();
-  await fake.waitFor(() => fake.requests.some((request) => request.method === 'agent.list'));
+  const fake = fakeHerdr(silentLogger);
+  fake.focused = 't1';
+  const herdr = fake.client;
 
   const layer = new HarnessLayer(herdr, DEFAULT_CONFIG, silentLogger, () => {});
   t.onTestFinished(() => layer.setLatched(false));
@@ -59,39 +50,30 @@ test('the stick changes hands with the layer, and neither side replays a held pu
   // Outside the layer the stick moves panes.
   composed.handle({ kind: 'joystick', angle: 0, distance: 0 });
   composed.handle({ kind: 'joystick', angle: 0, distance: 0.6 });
-  await fake.waitFor(() =>
-    fake.requests.some((request) => request.method === 'pane.focus_direction'),
-  );
+  await delay(10);
 
   // Clicking into harness mode hands it to the layer, still leaning right.
   composed.handle({ kind: 'dial', action: 'click' });
   composed.handle({ kind: 'joystick', angle: 0, distance: 0.6 });
   composed.handle({ kind: 'joystick', angle: 0.25, distance: 0.6 });
-  await fake.waitFor(() => fake.requests.some((request) => request.method === 'pane.send_keys'));
+  await delay(10);
 
   // And clicking back out hands it to navigation, still leaning down.
   composed.handle({ kind: 'dial', action: 'click' });
   composed.handle({ kind: 'joystick', angle: 0.25, distance: 0.6 });
   composed.handle({ kind: 'joystick', angle: 0, distance: 0 });
   composed.handle({ kind: 'joystick', angle: 0.25, distance: 0.6 });
-  await fake.waitFor(
-    () => fake.requests.filter((request) => request.method === 'pane.focus_direction').length >= 2,
-  );
-  for (let i = 0; i < 8; i++) await delay(5);
+  await delay(10);
+  await delay(20);
 
   assert.deepEqual(
-    fake.requests
-      .filter((request) => request.method === 'pane.focus_direction')
-      .map((request) => request.params),
-    [{ direction: 'right' }, { direction: 'down' }],
-    'the layer observes its positions silently, so handing the stick back cannot navigate',
-  );
-  assert.deepEqual(
-    fake.requests
-      .filter((request) => request.method === 'pane.send_keys')
-      .map((request) => request.params),
-    [{ pane_id: 'w1:p1', keys: ['down'] }],
-    'taking the stick cannot replay the right push that navigation already handled',
+    fake.calls,
+    [
+      { method: 'pane.go', params: { direction: 'right' } },
+      { method: 'hc keys', params: ['--json', '--', 't1', 'down'] },
+      { method: 'pane.go', params: { direction: 'down' } },
+    ],
+    'neither side replays a push the other already handled',
   );
 });
 

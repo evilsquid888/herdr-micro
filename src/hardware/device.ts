@@ -53,7 +53,7 @@ export type HidBackend = {
  * absent pad on hardware that is plugged in. hidraw has been the default since
  * node-hid 0.7.0, which holds as long as nothing calls setDriverType.
  */
-const nodeHid: HidBackend = {
+export const nodeHid: HidBackend = {
   list: () => devices(),
   // nonExclusive so the pad keeps working as a keyboard while the daemon holds it.
   open: (path) => new HID(path, { nonExclusive: true }),

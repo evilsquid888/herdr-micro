@@ -15,7 +15,7 @@ const ENTER = 'ACT12'; // DEFAULT_CONFIG binds this to the `enter` action.
 
 /** One send, flattened so assertions read as the wire order. */
 type Sent = { text: string } | { keys: string[] };
-const MODEL_OPEN: Sent[] = [{ text: '/model' }, { keys: ['enter'] }];
+const MODEL_OPEN: Sent[] = [{ text: '/model' }];
 
 /**
  * Let the layer finish everything it has already started.
@@ -83,7 +83,7 @@ function harnessed(
       return answer;
     },
     currentPaneId: async () => agents.find((candidate) => candidate.focused)?.pane_id ?? null,
-    sendTextToPane: async (_paneId, text) => void sent.push({ text }),
+    submitToPane: async (_paneId, text) => void sent.push({ text }),
     sendKeysToPane: async (_paneId, keys) => void sent.push({ keys }),
     ...opts.client,
   };
@@ -198,7 +198,7 @@ test('pad input costs no read; only herdr saying the focus moved does', async ()
         return [claudeAgent()];
       },
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async () => {},
+      submitToPane: async () => {},
       sendKeysToPane: async () => {},
     },
     config(),
@@ -253,7 +253,7 @@ test('an agent key abandons an open picker instead of steering it', async () => 
   await settle();
   assert.deepEqual(
     sent,
-    [{ text: '\x1b[5~' }],
+    [{ keys: ['pageup'] }],
     'and the dial pages the pane it landed on rather than steering the abandoned list',
   );
 });
@@ -286,7 +286,7 @@ test('a send still queued when the focus moves is dropped, not redirected', asyn
     {
       agentList: async () => [claudeAgent()],
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async (_paneId, text) => {
+      submitToPane: async (_paneId, text) => {
         if (text === '/model') await opener.held;
         order.push(text);
       },
@@ -307,7 +307,7 @@ test('a send still queued when the focus moves is dropped, not redirected', asyn
 
   await opener.open();
   // The opener already in flight cannot be recalled; pending arrows can.
-  assert.deepEqual(order, ['/model', 'enter'], 'the arrow key must be dropped');
+  assert.deepEqual(order, ['/model'], 'the arrow key must be dropped');
 });
 
 test('an agent key abandons a control resolution from the focus it leaves', async () => {
@@ -348,7 +348,7 @@ test('a picker keeps its resolved pane through delayed opening, steering and com
   const delivered: Array<{ paneId: string } & Sent> = [];
   const { layer, open, press } = harnessed(agents, {
     client: {
-      sendTextToPane: async (paneId, text) => {
+      submitToPane: async (paneId, text) => {
         if (text === '/model') await opener.held;
         delivered.push({ paneId, text });
       },
@@ -366,13 +366,12 @@ test('a picker keeps its resolved pane through delayed opening, steering and com
 
   assert.deepEqual(delivered, [
     { paneId: 'w1:p1', text: '/model' },
-    { paneId: 'w1:p1', keys: ['enter'] },
     { paneId: 'w1:p1', keys: ['down'] },
     { paneId: 'w1:p1', keys: ['enter'] },
   ]);
 });
 
-test('a text effect already sending stays pinned to the pane it was aimed at', async () => {
+test('a command already sending stays pinned to the pane it was aimed at', async () => {
   const controls = claude.controls;
   claude.controls = [
     {
@@ -380,7 +379,7 @@ test('a text effect already sending stays pinned to the pane it was aimed at', a
       label: 'typed text',
       key: MODEL,
       when: ['idle'],
-      effect: { via: 'text', text: 'test command' },
+      effect: { via: 'command', command: 'test command' },
     },
   ];
   try {
@@ -389,7 +388,7 @@ test('a text effect already sending stays pinned to the pane it was aimed at', a
     const delivered: Array<{ paneId: string } & Sent> = [];
     const { layer, open, press } = harnessed(agents, {
       client: {
-        sendTextToPane: async (paneId, text) => {
+        submitToPane: async (paneId, text) => {
           await send.held;
           delivered.push({ paneId, text });
         },
@@ -532,7 +531,7 @@ test('a key no harness binds is swallowed without a round trip', async () => {
         return [claudeAgent()];
       },
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async () => {},
+      submitToPane: async () => {},
       sendKeysToPane: async () => {},
     },
     config(),
@@ -545,7 +544,7 @@ test('a key no harness binds is swallowed without a round trip', async () => {
 
   // Which harness is focused takes a socket round trip to learn, but "no
   // harness binds ACT06 at all" does not, so it is answered locally and the
-  // key keeps its popup meaning rather than costing a connection per press.
+  // key keeps its attention meaning rather than costing a connection per press.
   for (let i = 0; i < 5; i++) {
     assert.equal(layer.intercept({ kind: 'key', key: 'ACT06', pressed: true }), false);
   }
@@ -587,7 +586,7 @@ test('sends are ordered, so a dial turn cannot overtake the command that opened 
     {
       agentList: async () => [claudeAgent()],
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async (_paneId, text) => {
+      submitToPane: async (_paneId, text) => {
         if (text === '/model') await opener.held;
         order.push(text);
       },
@@ -606,7 +605,7 @@ test('sends are ordered, so a dial turn cannot overtake the command that opened 
   layer.intercept({ kind: 'dial', action: 'counterclockwise' });
 
   await opener.open();
-  assert.deepEqual(order, ['/model', 'enter', 'down'], 'an arrow key must not land first');
+  assert.deepEqual(order, ['/model', 'down'], 'an arrow key must not land first');
 });
 
 test('a failed agent.list leaves the layer open but inert', async () => {
@@ -820,11 +819,10 @@ test('the dial pages the focused pane, one step per configured page key', async 
   assert.equal(layer.intercept({ kind: 'dial', action: 'clockwise' }), true);
   await settle();
 
-  // send_text rather than send_keys, and the literal escape sequences rather
-  // than a key name: herdr has no page key to ask for. Asserted as bytes
-  // because that is the whole content of it -- a name here would be checked by
-  // nothing, which is how `pageup` survived once before.
-  assert.deepEqual(sent, [{ text: '\x1b[6~\x1b[6~\x1b[6~' }, { text: '\x1b[5~\x1b[5~\x1b[5~' }]);
+  assert.deepEqual(sent, [
+    { keys: ['pagedown', 'pagedown', 'pagedown'] },
+    { keys: ['pageup', 'pageup', 'pageup'] },
+  ]);
 });
 
 test('a dial click still leaves harness mode rather than scrolling', async () => {
@@ -845,7 +843,6 @@ test('a page cannot overtake the arrow in front of it', async () => {
         await arrow.held;
         order.push(keys.join('+'));
       },
-      sendTextToPane: async () => void order.push('page'),
     },
   });
   await open();
@@ -854,7 +851,7 @@ test('a page cannot overtake the arrow in front of it', async () => {
   layer.intercept({ kind: 'dial', action: 'counterclockwise' });
   await arrow.open();
 
-  assert.deepEqual(order, ['down', 'page'], 'both go out on the one chain, in finger order');
+  assert.deepEqual(order, ['down', 'pagedown'], 'both go out on the one chain, in finger order');
 });
 
 test('the latched layer takes the stick as arrow keys', async () => {
@@ -1012,7 +1009,7 @@ test('a latched tab move cancels a commit queued behind an opener', async () => 
     const opener = gate();
     const { layer, press } = harnessed([claudeAgent()], {
       client: {
-        sendTextToPane: async (_paneId, text) => {
+        submitToPane: async (_paneId, text) => {
           if (text === '/model') await opener.held;
           order.push(text);
         },
@@ -1026,11 +1023,7 @@ test('a latched tab move cancels a commit queued behind an opener', async () => 
     assert.equal(layer.intercept(input), false);
     await opener.open();
 
-    assert.deepEqual(
-      order,
-      ['/model', 'enter'],
-      'the old picker must not receive its queued commit',
-    );
+    assert.deepEqual(order, ['/model'], 'the old picker must not receive its queued commit');
     layer.setLatched(false);
   }
 });
@@ -1104,7 +1097,7 @@ test('a latched layer leaves the rest of the pad alone', async () => {
   layer.setLatched(true);
   await settle();
 
-  // This is a context the user sits in, and killing Esc, the popup and tab
+  // This is a context the user sits in, and killing Esc, attention and tab
   // navigation for as long as a mode is selected -- with nothing held down and
   // nothing to show for it -- is not a layer, it is a dead pad.
   for (const key of ['ACT06', ESCAPE, 'ACT09']) {
@@ -1125,7 +1118,7 @@ test('a dial click commits rather than dropping what it just committed', async (
     {
       agentList: async () => [claudeAgent()],
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async (_paneId, text) => {
+      submitToPane: async (_paneId, text) => {
         if (text === '/model') await opener.held;
         order.push(text);
       },
@@ -1148,7 +1141,7 @@ test('a dial click commits rather than dropping what it just committed', async (
   assert.equal(layer.intercept({ kind: 'dial', action: 'click' }), false, 'the way out');
 
   await opener.open();
-  assert.deepEqual(order, ['/model', 'enter', 'enter'], 'the commit must survive');
+  assert.deepEqual(order, ['/model', 'enter'], 'the commit must survive');
 });
 
 test('a slow read from before a re-aim cannot repaint after it', async () => {
@@ -1166,7 +1159,7 @@ test('a slow read from before a re-aim cannot repaint after it', async () => {
         return answer;
       },
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async () => {},
+      submitToPane: async () => {},
       sendKeysToPane: async () => {},
     },
     config(),
@@ -1201,7 +1194,7 @@ test('a burst of moves leaves the ring where the last one landed', async () => {
         return answer;
       },
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async () => {},
+      submitToPane: async () => {},
       sendKeysToPane: async () => {},
     },
     config(),
@@ -1338,7 +1331,7 @@ test('a throw inside the layer fails open, handing the input to PadControls', ()
     {
       agentList: async () => [claudeAgent()],
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async () => {},
+      submitToPane: async () => {},
       sendKeysToPane: async () => {},
     },
     cfg,
@@ -1368,7 +1361,7 @@ test('a throw in a background step is logged, not left as an unhandled rejection
     {
       agentList: async () => [claudeAgent()],
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async () => {},
+      submitToPane: async () => {},
       sendKeysToPane: async () => {},
     },
     config(),
@@ -1395,10 +1388,10 @@ test('a send that herdr rejects is logged, never thrown at the input path', asyn
     {
       agentList: async () => [claudeAgent()],
       currentPaneId: async () => 'w1:p1',
-      sendTextToPane: async () => {},
-      sendKeysToPane: async () => {
+      submitToPane: async () => {
         throw new Error('herdr said no');
       },
+      sendKeysToPane: async () => {},
     },
     config(),
     log,

@@ -1,6 +1,6 @@
 import type { ControlConfig, DialMode } from '../config.js';
 import type { HerdrClient } from '../herdr/client.js';
-import { Key } from '../herdr/rpc.js';
+import { type AgentInfo, Key } from '../herdr/rpc.js';
 import { type Logger, reason } from '../log.js';
 import type { Store } from '../state/store.js';
 import { ArrowStick } from './joystick.js';
@@ -56,17 +56,17 @@ export class PadControls {
     }
 
     switch (this.settings.buttons[key] ?? 'none') {
-      case 'popup':
-        void this.run('popup toggle', this.client.toggleAgentPopup());
+      case 'attention':
+        void this.run('jump to the neediest agent', this.focusNeediest());
         break;
       case 'escape':
         void this.run('send escape', this.client.sendKeysToFocusedPane([Key.escape]));
         break;
       case 'tab-prev':
-        void this.run('previous tab', this.stepTab(-1));
+        void this.run('previous tab', this.client.stepTab(-1));
         break;
       case 'tab-next':
-        void this.run('next tab', this.stepTab(1));
+        void this.run('next tab', this.client.stepTab(1));
         break;
       case 'enter':
         void this.run('send enter', this.client.sendKeysToFocusedPane([Key.enter]));
@@ -94,7 +94,7 @@ export class PadControls {
 
     switch (this.mode) {
       case 'workspaces':
-        void this.run('workspace navigation', this.stepWorkspace(step));
+        void this.run('workspace navigation', this.client.stepSpace(step));
         break;
       case 'agents':
         void this.run('agent navigation', this.stepAgent(step));
@@ -130,55 +130,33 @@ export class PadControls {
     void this.run('pane navigation', this.client.focusPaneDirection(direction));
   }
 
-  // Each step below re-reads the list rather than caching it: herdr is
-  // authoritative about what is focused, and a dial turn is rare enough that
-  // one round trip costs nothing.
-
-  private async stepWorkspace(step: -1 | 1): Promise<void> {
-    const workspaces = await this.client.workspaceList();
-
-    const current = workspaces.findIndex((workspace) => workspace.focused);
-    if (current < 0 || workspaces.length < 2) return;
-
-    const next = cycle(workspaces, current, step);
-    if (next) await this.client.focusWorkspace(next.workspace_id);
-  }
-
-  /** Tabs belong to a workspace, so the focused one has to be found first. */
-  private async stepTab(step: -1 | 1): Promise<void> {
-    const workspaces = await this.client.workspaceList();
-    const workspace = workspaces.find((candidate) => candidate.focused);
-    if (!workspace) return;
-
-    const tabs = await this.client.tabList(workspace.workspace_id);
-
-    const current = tabs.findIndex((tab) => tab.focused);
-    if (current < 0 || tabs.length < 2) return;
-
-    const next = cycle(tabs, current, step);
-    if (next) await this.client.focusTab(next.tab_id);
-  }
-
   /**
    * Ordered by how much attention the agent needs, so one turn from anywhere
    * reaches whatever is blocked. Ties break on most-recently-changed.
    */
   private async stepAgent(step: -1 | 1): Promise<void> {
-    const agents = await this.client.agentList();
-    if (agents.length === 0) return;
-
-    const ordered = [...agents].sort(
-      (a, b) =>
-        (ATTENTION[b.agent_status] ?? 0) - (ATTENTION[a.agent_status] ?? 0) ||
-        (b.state_change_seq ?? 0) - (a.state_change_seq ?? 0),
-    );
+    const ordered = byAttention(await this.client.agentList());
+    if (ordered.length === 0) return;
 
     // Focused pane not in the list means the user is somewhere else entirely,
     // so the first turn lands on the neediest agent rather than stepping.
-    const currentPaneId = await this.client.currentPaneId();
-    const current = ordered.findIndex((agent) => agent.pane_id === currentPaneId);
+    const current = ordered.findIndex((agent) => agent.focused);
 
     const next = current < 0 ? ordered[0] : cycle(ordered, current, step);
+    if (next) await this.client.focusAgent(next.pane_id);
+  }
+
+  /**
+   * Straight to whatever needs a person, or has finished and not been read.
+   * Pressed again it moves on to the next such agent, so it never gets stuck
+   * on one that is still waiting.
+   */
+  private async focusNeediest(): Promise<void> {
+    const waiting = byAttention(await this.client.agentList()).filter(
+      (agent) => agent.agent_status === 'blocked' || agent.agent_status === 'done',
+    );
+    const current = waiting.findIndex((agent) => agent.focused);
+    const next = current < 0 ? waiting[0] : cycle(waiting, current, 1);
     if (next) await this.client.focusAgent(next.pane_id);
   }
 
@@ -190,6 +168,15 @@ export class PadControls {
       this.log.warn(`${label} failed`, { reason: reason(error) });
     }
   }
+}
+
+/** Neediest first; ties break on most recently changed. */
+function byAttention(agents: AgentInfo[]): AgentInfo[] {
+  return [...agents].sort(
+    (a, b) =>
+      (ATTENTION[b.agent_status] ?? 0) - (ATTENTION[a.agent_status] ?? 0) ||
+      (b.state_change_seq ?? 0) - (a.state_change_seq ?? 0),
+  );
 }
 
 /** Step through `items`, wrapping at both ends. */

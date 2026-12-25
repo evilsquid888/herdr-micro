@@ -13,14 +13,11 @@ import type { AgentStatus } from '../herdr/rpc.js';
 /**
  * How a control actuates.
  *
- * `text`, `command`, and `picker` are what a control declares; `keys` is mostly
+ * `command` and `picker` are what a control declares; `keys` is mostly
  * how the layer types its own picker traffic -- the arrows and Enter it sends
  * once a list is open.
  */
-export type SendableEffect =
-  | { via: 'text'; text: string }
-  | { via: 'keys'; keys: string[] }
-  | { via: 'command'; command: string };
+export type SendableEffect = { via: 'keys'; keys: string[] } | { via: 'command'; command: string };
 
 /**
  * A control's effect. `open` is deliberately a SendableEffect and not an

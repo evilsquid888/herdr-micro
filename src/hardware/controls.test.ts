@@ -2,488 +2,196 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
 import { type ControlConfig, DEFAULT_CONFIG } from '../config.js';
-import { HerdrClient } from '../herdr/client.js';
 import type { Logger } from '../log.js';
 import { Store } from '../state/store.js';
-import { type FakeOptions, startFakeHerdr } from '../testing/fake-herdr.js';
-import { agent, pane, silentLogger, snapshot, tab, workspace } from '../testing/fixtures.js';
+import { fakeHerdr, terminal } from '../testing/fake-herdr.js';
+import { agent, silentLogger } from '../testing/fixtures.js';
 import { PadControls } from './controls.js';
 
-// The periodic agent.list refresh is startup machinery, not pad input; pushing
-// it past any test's lifetime keeps the request log attributable to the pad.
-const FAST = { ackTimeoutMs: 200, requestTimeoutMs: 400, refreshIntervalMs: 60_000 };
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * A pad wired to a real HerdrClient over a real socket. The controls only ever
- * reach herdr through request/response, so the assertions below are on the
- * JSON-RPC the daemon actually emits -- which is what catches a wrong method
- * name or param shape. Only the herdr daemon is faked; the pad hardware is
- * bypassed by feeding PadInput values straight into handle().
- *
- * Proving a control did NOT act needs care: a timed pause only proves the
- * request had not arrived *yet*, and passes for a deleted guard on a slow box.
- * So the negative tests below follow the no-op input with an input that must
- * produce a request, then assert the whole ordered log -- the later request is
- * the receipt that the earlier one had already resolved into nothing.
+ * A pad wired to a real HerdrClient over stand-in programs, so the assertions
+ * are on the exact command lines Herdr would be given.
  */
 async function pad(
   t: { onTestFinished(fn: () => unknown): void },
-  opts: FakeOptions = {},
-  extra: { controls?: Partial<ControlConfig>; log?: Logger } = {},
+  terminals: Array<Record<string, unknown>> = [],
+  extra: { controls?: Partial<ControlConfig>; log?: Logger; focused?: string } = {},
 ) {
-  const fake = await startFakeHerdr(opts);
-  t.onTestFinished(() => fake.stop());
-  // Always silent: a failing method also trips the client's own reconcile
-  // logging, which would land in a test's capture buffer beside the pad's.
-  const client = new HerdrClient(silentLogger, { socketPath: fake.path, ...FAST });
-  // Registered before the awaits below so a throw in start() still tears down.
-  // Vitest runs these in reverse, so the client stops before the server does;
-  // the other order would make the client reconnect against a dead socket.
-  t.onTestFinished(() => client.stop());
-  // A client only resolves its socket path in start(), so the pad cannot reach
-  // herdr through one that was never started -- run it the way the daemon does.
-  await client.start();
-  await fake.waitFor(() => fake.requests.some((r) => r.method === 'agent.list'));
+  const fake = fakeHerdr(silentLogger);
+  t.onTestFinished(() => fake.client.stop());
+  fake.focused = extra.focused ?? null;
+  await fake.client.start();
+  fake.snapshot(terminals);
 
   const store = new Store(silentLogger);
   const modes: string[] = [];
   const controls = new PadControls(
-    client,
+    fake.client,
     store,
     { ...DEFAULT_CONFIG.controls, ...extra.controls },
     extra.log ?? silentLogger,
     (mode) => modes.push(mode),
   );
 
-  const base = fake.requests.length;
-  /**
-   * Everything the pad caused. Startup is excluded by index, except that the
-   * seed's reply drives one events.subscribe per agent pane which can land
-   * after that index -- the pad never subscribes, so drop those by method too.
-   */
-  const after = () => fake.requests.slice(base).filter((r) => r.method !== 'events.subscribe');
-  const calls = (method: string) => after().filter((r) => r.method === method);
-
-  /** Wait until `method` has been called `count` times, then hand back its params. */
+  const calls = (method: string) => fake.calls.filter((c) => c.method === method);
   const awaitCalls = async (method: string, count: number) => {
-    await fake.waitFor(() => calls(method).length >= count);
-    return calls(method).map((r) => r.params);
+    for (let i = 0; i < 200 && calls(method).length < count; i++) await wait(2);
+    return calls(method).map((c) => c.params);
   };
-
-  /**
-   * Drain whatever a fire-and-forget handler still had to send, then pin the
-   * whole ordered log. fake.requests records arrival, not completion, so
-   * awaiting a request only proves that its chain started; what this rules out
-   * is a stray request issued concurrently with one already seen.
-   *
-   * Eight short yields, not one long sleep: each `await` releases the macrotask
-   * queue so a promise chain advances one link, and the longest chain here is
-   * several links deep. A single 40ms sleep waits the same wall time and lets
-   * through far fewer of them.
-   */
+  /** Let anything still on its way arrive, then pin the whole ordered log. */
   const expectMethods = async (...expected: string[]) => {
-    for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 5));
+    await wait(20);
     assert.deepEqual(
-      after().map((r) => r.method),
+      fake.calls.map((c) => c.method),
       expected,
     );
   };
+  const key = (name: string) => controls.handle({ kind: 'key', key: name, pressed: true });
+  const dial = (action: 'clockwise' | 'counterclockwise' | 'click') =>
+    controls.handle({ kind: 'dial', action });
 
-  return { fake, store, controls, modes, awaitCalls, expectMethods };
+  return { fake, store, controls, modes, key, dial, awaitCalls, expectMethods };
 }
 
 // ---------------------------------------------------------------------------
-// Dial modes
+// Dial
 // ---------------------------------------------------------------------------
 
-test('dial click cycles modes and reports each one to its listener', async (t) => {
-  const { controls, modes } = await pad(t);
-
-  controls.handle({ kind: 'dial', action: 'click' });
-  controls.handle({ kind: 'dial', action: 'click' });
-
-  assert.deepEqual(modes, ['agents', 'harness']);
+test('dial click cycles modes, reports each one, and wraps', async (t) => {
+  const { controls, modes, dial } = await pad(t);
+  dial('click');
+  dial('click');
   assert.equal(controls.dialMode, 'harness');
+  dial('click');
+  assert.deepEqual(modes, ['agents', 'harness', 'workspaces']);
 });
 
-test('dial click wraps back to the first configured mode', async (t) => {
-  const { controls, modes } = await pad(
-    t,
-    {},
-    { controls: { dialModeOrder: ['harness', 'agents'] } },
-  );
-
-  assert.equal(controls.dialMode, 'harness');
-  controls.handle({ kind: 'dial', action: 'click' });
-  controls.handle({ kind: 'dial', action: 'click' });
-
-  assert.deepEqual(modes, ['agents', 'harness']);
+test('the dial steps spaces in both directions', async (t) => {
+  const { dial, awaitCalls, expectMethods } = await pad(t);
+  dial('clockwise');
+  await awaitCalls('space.prev', 1);
+  dial('counterclockwise');
+  await awaitCalls('space.next', 1);
+  await expectMethods('space.prev', 'space.next');
 });
 
-// ---------------------------------------------------------------------------
-// Workspace stepping
-// ---------------------------------------------------------------------------
+const needy = [
+  terminal('idle', 'idle', { status_ms: 9 }),
+  terminal('busy', 'working'),
+  terminal('old', 'blocked', { status_ms: 1 }),
+  terminal('new', 'blocked', { status_ms: 5 }),
+  terminal('read', 'done', { turn: 3, labels: { 'herdr.seen': '3' } }),
+  terminal('unread', 'idle', { turn: 3, labels: { 'herdr.seen': '2' } }),
+];
 
-test('dial steps workspaces in both directions and wraps around the list', async (t) => {
-  const { controls, awaitCalls } = await pad(t, {
-    workspaces: [
-      workspace('w1', 'one', 1, { focused: true }),
-      workspace('w2', 'two', 2),
-      workspace('w3', 'three', 3),
-    ],
-  });
-
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await awaitCalls('workspace.focus', 1);
-  controls.handle({ kind: 'dial', action: 'counterclockwise' });
-  const focused = await awaitCalls('workspace.focus', 2);
-
-  // Clockwise steps backwards, so it wraps off the front of the list.
-  assert.deepEqual(focused, [{ workspace_id: 'w3' }, { workspace_id: 'w2' }]);
+test('agent mode starts at whatever needs you most, most recent first', async (t) => {
+  const { dial, awaitCalls } = await pad(t, needy);
+  dial('click');
+  dial('counterclockwise');
+  assert.deepEqual(await awaitCalls('agent.focus', 1), [{ terminal: 'new' }]);
 });
 
-test('dial leaves a lone workspace alone', async (t) => {
-  const { fake, controls, awaitCalls, expectMethods } = await pad(t, {
-    workspaces: [workspace('w1', 'one', 1, { focused: true })],
-  });
-
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await awaitCalls('workspace.list', 1);
-
-  // Pins the `workspaces.length < 2` clause; the sibling test below pins the
-  // `current < 0` one. They read as duplicates but kill different mutants.
-  // A second workspace makes the same input act, and its focus is the receipt
-  // that the first input had already finished doing nothing.
-  fake.setWorkspaces([workspace('w1', 'one', 1, { focused: true }), workspace('w2', 'two', 2)]);
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await awaitCalls('workspace.focus', 1);
-
-  await expectMethods('workspace.list', 'workspace.list', 'workspace.focus');
-});
-
-test('dial does nothing when herdr reports no focused workspace', async (t) => {
-  const { fake, controls, awaitCalls, expectMethods } = await pad(t, {
-    workspaces: [workspace('w1', 'one'), workspace('w2', 'two', 2)],
-  });
-
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await awaitCalls('workspace.list', 1);
-
-  fake.setWorkspaces([workspace('w1', 'one', 1, { focused: true }), workspace('w2', 'two', 2)]);
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await awaitCalls('workspace.focus', 1);
-
-  await expectMethods('workspace.list', 'workspace.list', 'workspace.focus');
-});
-
-// ---------------------------------------------------------------------------
-// Tab stepping
-// ---------------------------------------------------------------------------
-
-test('tab keys step forwards and backwards within the focused workspace', async (t) => {
-  const { controls, awaitCalls } = await pad(t, {
-    workspaces: [workspace('w1', 'one', 1, { focused: true }), workspace('w2', 'two', 2)],
-    tabs: {
-      w1: [tab('t1', 'one', { focused: true }), tab('t2', 'two'), tab('t3', 'three')],
-      w2: [tab('other')],
-    },
-  });
-
-  controls.handle({ kind: 'key', key: 'ACT09', pressed: true });
-  await awaitCalls('tab.focus', 1);
-  controls.handle({ kind: 'key', key: 'ACT08', pressed: true });
-  const focused = await awaitCalls('tab.focus', 2);
-
-  assert.deepEqual(focused, [{ tab_id: 't2' }, { tab_id: 't3' }]);
-});
-
-test('tab stepping asks only the focused workspace for its tabs', async (t) => {
-  const { controls, awaitCalls } = await pad(t, {
-    workspaces: [workspace('w1', 'one'), workspace('w2', 'two', 2, { focused: true })],
-    tabs: { w2: [tab('t1', 'one', { focused: true }), tab('t2', 'two')] },
-  });
-
-  controls.handle({ kind: 'key', key: 'ACT09', pressed: true });
-  const listed = await awaitCalls('tab.list', 1);
-
-  assert.deepEqual(listed, [{ workspace_id: 'w2' }]);
-});
-
-test('tab stepping never asks for tabs when no workspace is focused', async (t) => {
-  const { fake, controls, awaitCalls, expectMethods } = await pad(t, {
-    workspaces: [workspace('w1', 'one'), workspace('w2', 'two', 2)],
-    tabs: { w1: [tab('t1', 'one', { focused: true }), tab('t2', 'two')] },
-  });
-
-  controls.handle({ kind: 'key', key: 'ACT09', pressed: true });
-  await awaitCalls('workspace.list', 1);
-
-  fake.setWorkspaces([workspace('w1', 'one', 1, { focused: true })]);
-  controls.handle({ kind: 'key', key: 'ACT09', pressed: true });
-  await awaitCalls('tab.focus', 1);
-
-  await expectMethods('workspace.list', 'workspace.list', 'tab.list', 'tab.focus');
-});
-
-test('tab stepping stops when no tab is marked focused', async (t) => {
-  const { fake, controls, awaitCalls, expectMethods } = await pad(t, {
-    workspaces: [workspace('w1', 'one', 1, { focused: true })],
-    tabs: { w1: [tab('t1', 'one'), tab('t2', 'two')] },
-  });
-
-  controls.handle({ kind: 'key', key: 'ACT09', pressed: true });
-  await awaitCalls('tab.list', 1);
-
-  // Without the `current < 0` clause, cycle() would wrap off -1 and yank focus
-  // to a tab the user never asked for.
-  fake.setTabs({ w1: [tab('t1', 'one', { focused: true }), tab('t2', 'two')] });
-  controls.handle({ kind: 'key', key: 'ACT09', pressed: true });
-  await awaitCalls('tab.focus', 1);
-
-  await expectMethods('workspace.list', 'tab.list', 'workspace.list', 'tab.list', 'tab.focus');
-});
-
-test('tab stepping stops when the workspace has a single tab', async (t) => {
-  const { fake, controls, awaitCalls, expectMethods } = await pad(t, {
-    workspaces: [workspace('w1', 'one', 1, { focused: true })],
-    tabs: { w1: [tab('t1', 'one', { focused: true })] },
-  });
-
-  controls.handle({ kind: 'key', key: 'ACT08', pressed: true });
-  await awaitCalls('tab.list', 1);
-
-  fake.setTabs({ w1: [tab('t1', 'one', { focused: true }), tab('t2', 'two')] });
-  controls.handle({ kind: 'key', key: 'ACT08', pressed: true });
-  await awaitCalls('tab.focus', 1);
-
-  await expectMethods('workspace.list', 'tab.list', 'workspace.list', 'tab.list', 'tab.focus');
-});
-
-// ---------------------------------------------------------------------------
-// Agent stepping -- the ordering is the whole point of the mode
-// ---------------------------------------------------------------------------
-
-test('agent mode orders by attention, not by list order', async (t) => {
-  const { controls, awaitCalls } = await pad(t, {
-    agents: [
-      agent('p1', 'w1', 'working'),
-      agent('p2', 'w1', 'blocked'),
-      agent('p3', 'w1', 'idle'),
-      agent('p4', 'w1', 'done'),
-    ],
-    currentPane: 'p2',
-  });
-
-  controls.handle({ kind: 'dial', action: 'click' });
-  controls.handle({ kind: 'dial', action: 'counterclockwise' });
+test('agent mode steps on from the focused agent and wraps', async (t) => {
+  const { fake, dial, awaitCalls } = await pad(t, needy, { focused: 'old' });
+  dial('click');
+  dial('counterclockwise');
   await awaitCalls('agent.focus', 1);
-  controls.handle({ kind: 'dial', action: 'clockwise' });
+  fake.focused = 'new';
+  dial('clockwise');
   const focused = await awaitCalls('agent.focus', 2);
-
-  // Attention order is blocked, done, working, idle -- p2, p4, p1, p3 -- and the
-  // dial starts from p2, so forwards lands on p4 and backwards wraps to p3.
-  assert.deepEqual(focused, [{ target: 'p4' }, { target: 'p3' }]);
+  assert.deepEqual(focused, [{ terminal: 'unread' }, { terminal: 'read' }]);
 });
 
-test('agent mode starts at the top of the attention order, ranking idle above unknown', async (t) => {
-  const { controls, awaitCalls } = await pad(t, {
-    agents: [agent('p-unknown', 'w1', 'unknown'), agent('p-idle', 'w1', 'idle')],
-    currentPane: 'a-plain-shell',
-  });
-
-  controls.handle({ kind: 'dial', action: 'click' });
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  const focused = await awaitCalls('agent.focus', 1);
-
-  // The focused pane is a plain shell, so the dial jumps to the head of the order.
-  assert.deepEqual(focused, [{ target: 'p-idle' }]);
-});
-
-test('agents at equal attention are ordered by most recent change', async (t) => {
-  const { controls, awaitCalls } = await pad(t, {
-    agents: [
-      agent('p-stale', 'w1', 'blocked', 'claude', { stateChangeSeq: 4 }),
-      agent('p-fresh', 'w1', 'blocked', 'claude', { stateChangeSeq: 9 }),
-      agent('p-none', 'w1', 'blocked'),
-    ],
-    currentPane: 'p-stale',
-  });
-
-  controls.handle({ kind: 'dial', action: 'click' });
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await awaitCalls('agent.focus', 1);
-  controls.handle({ kind: 'dial', action: 'counterclockwise' });
-  const focused = await awaitCalls('agent.focus', 2);
-
-  // All three are blocked, so only state_change_seq separates them. Stepping
-  // both ways off the middle one pins the whole order: p-fresh, p-stale, and
-  // the one with no seq at all sorting last rather than anywhere convenient.
-  assert.deepEqual(focused, [{ target: 'p-fresh' }, { target: 'p-none' }]);
-});
-
-test('agent mode gives up before asking which pane is current when there are none', async (t) => {
-  const { fake, controls, awaitCalls, expectMethods } = await pad(t, {
-    agents: [],
-    currentPane: 'p1',
-  });
-
-  controls.handle({ kind: 'dial', action: 'click' });
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await awaitCalls('agent.list', 1);
-
-  fake.setAgents([agent('p1', 'w1', 'blocked')]);
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await awaitCalls('agent.focus', 1);
-
-  // The empty list short-circuits, so the first turn costs one request, not two.
-  await expectMethods('agent.list', 'agent.list', 'pane.current', 'agent.focus');
-});
-
-// ---------------------------------------------------------------------------
-// Scroll mode and key sending
-// ---------------------------------------------------------------------------
-
-test('a harness-mode turn does nothing here, because the layer already took it', async (t) => {
-  const { controls, expectMethods } = await pad(t, {
-    agents: [agent('p1', 'w1', 'idle'), agent('p2', 'w1', 'blocked')],
-    currentPane: 'p1',
-  });
-
-  // The harness layer scrolls the focused pane with its dial turns and consumes
-  // them, so PadControls never sees one through `harnessSurface`. Reaching here
-  // anyway must be inert: this used to page the pane, which scrolled the agent
-  // the user was about to send a command to.
-  controls.handle({ kind: 'dial', action: 'click' }); // agents
-  controls.handle({ kind: 'dial', action: 'click' }); // harness
-  assert.equal(controls.dialMode, 'harness');
-
-  controls.handle({ kind: 'dial', action: 'clockwise' });
+test('agent mode does nothing with no agents', async (t) => {
+  const { dial, expectMethods } = await pad(t);
+  dial('click');
+  dial('clockwise');
   await expectMethods();
 });
 
-test('the key names the daemon sends are ones herdr accepts', async (t) => {
-  // The fake validates key names exactly as herdr does, so this is a live
-  // check on the vocabulary in rpc.ts rather than a restatement of it. Escape
-  // and enter are the only names the pad still sends by name.
-  const { controls, awaitCalls } = await pad(t, { currentPane: 'p1' });
-
-  controls.handle({ kind: 'key', key: 'ACT07', pressed: true });
-  await awaitCalls('pane.send_keys', 1);
-  controls.handle({ kind: 'key', key: 'ACT12', pressed: true });
-  const keys = await awaitCalls('pane.send_keys', 2);
-
-  assert.deepEqual(
-    keys.map((p) => p.keys),
-    [['esc'], ['enter']],
-  );
+test('a harness-mode turn does nothing here, because the layer already took it', async (t) => {
+  const { controls, dial, expectMethods } = await pad(t, needy, { focused: 'busy' });
+  dial('click');
+  dial('click');
+  assert.equal(controls.dialMode, 'harness');
+  dial('clockwise');
+  await expectMethods();
 });
 
-test('key sending is skipped when herdr reports no focused pane', async (t) => {
-  const { fake, controls, awaitCalls, expectMethods } = await pad(t, { currentPane: null });
+// ---------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------
 
-  controls.handle({ kind: 'key', key: 'ACT07', pressed: true });
-  await awaitCalls('pane.current', 1);
-
-  fake.setCurrentPane('p1');
-  controls.handle({ kind: 'key', key: 'ACT07', pressed: true });
-  await awaitCalls('pane.send_keys', 1);
-
-  await expectMethods('pane.current', 'pane.current', 'pane.send_keys');
-});
-
-test('auxiliary defaults route popup, escape, and enter', async (t) => {
-  const { controls, awaitCalls, expectMethods } = await pad(t, { currentPane: 'p1' });
-
-  // Each key is awaited in turn: escape and enter are two round trips apiece on
-  // separate sockets, so firing them together would leave the order to chance.
-  controls.handle({ kind: 'key', key: 'ACT06', pressed: true });
-  await awaitCalls('popup.close', 1);
-  controls.handle({ kind: 'key', key: 'ACT07', pressed: true });
-  await awaitCalls('pane.send_keys', 1);
-  controls.handle({ kind: 'key', key: 'ACT12', pressed: true });
-  const keys = await awaitCalls('pane.send_keys', 2);
-
-  await expectMethods(
-    'popup.close',
-    'pane.current',
-    'pane.send_keys',
-    'pane.current',
-    'pane.send_keys',
-  );
-  assert.deepEqual(
-    keys.map((p) => p.keys),
-    [['esc'], ['enter']],
-  );
-});
-
-test('the popup key falls back to the plugin pane when nothing is open', async (t) => {
-  const { controls, awaitCalls } = await pad(t, { failMethods: ['popup.close'] });
-
-  controls.handle({ kind: 'key', key: 'ACT06', pressed: true });
-  const opened = await awaitCalls('plugin.pane.open', 1);
-
-  assert.deepEqual(opened, [
-    { plugin_id: 'jkirkpatrick24.herdr-micro', entrypoint: 'keys', placement: 'popup' },
+test('escape and enter go to the focused terminal', async (t) => {
+  const { key, awaitCalls } = await pad(t, [], { focused: 'box/t7' });
+  key('ACT07');
+  await awaitCalls('hc keys', 1);
+  key('ACT12');
+  assert.deepEqual(await awaitCalls('hc keys', 2), [
+    ['--json', '--', 'box/t7', 'esc'],
+    ['--json', '--', 'box/t7', 'enter'],
   ]);
 });
 
-test('the popup key falls back to a notification on a standalone install', async (t) => {
-  const { controls, awaitCalls, expectMethods } = await pad(t, {
-    failMethods: ['popup.close', 'plugin.pane.open'],
-  });
-
-  controls.handle({ kind: 'key', key: 'ACT06', pressed: true });
-  const shown = await awaitCalls('notification.show', 1);
-
-  await expectMethods('popup.close', 'plugin.pane.open', 'notification.show');
-  assert.deepEqual(shown, [{ title: 'Creator Micro controls' }]);
+test('no key is sent when nothing is focused', async (t) => {
+  const { key, expectMethods } = await pad(t);
+  key('ACT12');
+  await expectMethods();
 });
 
-// ---------------------------------------------------------------------------
-// Agent slot keys
-// ---------------------------------------------------------------------------
-
-test('agent keys focus the pane the store has parked in that slot', async (t) => {
-  const { store, controls, awaitCalls, expectMethods } = await pad(t);
-  store.applySeed(
-    snapshot(
-      [workspace('w1')],
-      [pane('w1:p1', 'w1', { agent: 'claude' }), pane('w1:p2', 'w1', { agent: 'omp' })],
-    ),
-  );
-
-  controls.handle({ kind: 'key', key: 'AG01', pressed: true });
-  const focused = await awaitCalls('agent.focus', 1);
-
-  assert.deepEqual(focused, [{ target: 'w1:p2' }]);
-  // The slot map is local, so the key costs no agent.list round trip.
-  await expectMethods('agent.focus');
+test('the tab keys step tabs', async (t) => {
+  const { key, awaitCalls, expectMethods } = await pad(t);
+  key('ACT08');
+  await awaitCalls('tab.prev', 1);
+  key('ACT09');
+  await awaitCalls('tab.next', 1);
+  await expectMethods('tab.prev', 'tab.next');
 });
 
-test('an agent key for an empty slot is ignored', async (t) => {
-  const { store, controls, awaitCalls, expectMethods } = await pad(t);
-  store.applySeed(snapshot([workspace('w1')], [pane('w1:p1', 'w1', { agent: 'claude' })]));
+test('the attention key visits what is waiting, and only that', async (t) => {
+  const { fake, key, awaitCalls } = await pad(t, needy, { focused: 'busy' });
+  for (const [i, expected] of ['new', 'old', 'unread', 'new'].entries()) {
+    key('ACT06');
+    const focused = await awaitCalls('agent.focus', i + 1);
+    assert.deepEqual(focused.at(-1), { terminal: expected });
+    fake.focused = expected;
+  }
+});
 
-  controls.handle({ kind: 'key', key: 'AG05', pressed: true });
-  controls.handle({ kind: 'key', key: 'AG00', pressed: true });
-  const focused = await awaitCalls('agent.focus', 1);
+test('the attention key does nothing when nobody is waiting', async (t) => {
+  const { key, expectMethods } = await pad(t, [terminal('busy', 'working')]);
+  key('ACT06');
+  await expectMethods();
+});
 
-  // Only the occupied slot produced a request, and it is the only one.
+test('an agent key focuses the agent shown on it, and an empty one nothing', async (t) => {
+  const { store, key, awaitCalls, expectMethods } = await pad(t);
+  store.applySeed([agent('t1', 'w1', 'idle'), agent('box/t2', 'w1', 'idle')], []);
+  key('AG05');
+  key('AG01');
+  assert.deepEqual(await awaitCalls('agent.focus', 1), [{ terminal: 'box/t2' }]);
   await expectMethods('agent.focus');
-  assert.deepEqual(focused, [{ target: 'w1:p1' }]);
 });
 
 test('key releases and unmapped keys do nothing', async (t) => {
-  const { controls, awaitCalls, expectMethods } = await pad(t, { currentPane: 'p1' });
-
+  const { controls, key, expectMethods } = await pad(t, needy, { focused: 'busy' });
   controls.handle({ kind: 'key', key: 'ACT06', pressed: false });
-  controls.handle({ kind: 'key', key: 'ACT10', pressed: true });
-  controls.handle({ kind: 'key', key: 'ACT99', pressed: true });
-  controls.handle({ kind: 'key', key: 'ACT12', pressed: true });
-  await awaitCalls('pane.send_keys', 1);
+  key('ACT10');
+  key('ACT99');
+  await expectMethods();
+});
 
-  // Only the mapped press shows up, and it is not preceded by anything.
-  await expectMethods('pane.current', 'pane.send_keys');
+test('a refused command is logged with what Herdr said', async (t) => {
+  const warnings: unknown[] = [];
+  const log: Logger = { ...silentLogger, warn: (msg, fields) => void warnings.push([msg, fields]) };
+  const { fake, key, awaitCalls } = await pad(t, [], { log });
+  fake.failing.add('tab.next');
+  key('ACT09');
+  await awaitCalls('tab.next', 1);
+  await wait(5);
+  assert.deepEqual(warnings, [['next tab failed', { reason: 'no tab.next' }]]);
 });
 
 // ---------------------------------------------------------------------------
@@ -497,7 +205,7 @@ test('joystick focuses the nearest pane direction once per sector', async (t) =>
   controls.handle({ kind: 'joystick', angle: 0.02, distance: 0.9 });
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.1 });
   controls.handle({ kind: 'joystick', angle: 0.5, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 2);
+  const directions = await awaitCalls('pane.go', 2);
 
   assert.deepEqual(directions, [{ direction: 'right' }, { direction: 'left' }]);
 });
@@ -509,7 +217,7 @@ test('every sector maps to its own direction', async (t) => {
     controls.handle({ kind: 'joystick', angle, distance: 0.9 });
     controls.handle({ kind: 'joystick', angle, distance: 0 });
   }
-  const directions = await awaitCalls('pane.focus_direction', 4);
+  const directions = await awaitCalls('pane.go', 4);
 
   assert.deepEqual(directions, [
     { direction: 'right' },
@@ -526,7 +234,7 @@ test('an angle between cardinals snaps to the nearest, not the lower', async (t)
   // read it as 'right'. protocol.ts forwards the device's angle unnormalised,
   // so the rounding rule is a live path, not an internal detail.
   controls.handle({ kind: 'joystick', angle: 0.2, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 1);
+  const directions = await awaitCalls('pane.go', 1);
 
   assert.deepEqual(directions, [{ direction: 'down' }]);
 });
@@ -537,7 +245,7 @@ test('an angle past the last sector wraps to the first', async (t) => {
   // 0.9 rounds to sector 4, which only exists as sector 0 after the wrap.
   // Without it the lookup is undefined and the push silently does nothing.
   controls.handle({ kind: 'joystick', angle: 0.9, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 1);
+  const directions = await awaitCalls('pane.go', 1);
 
   assert.deepEqual(directions, [{ direction: 'right' }]);
 });
@@ -553,7 +261,7 @@ test('a negative angle maps to its direction rather than being dropped', async (
   controls.handle({ kind: 'joystick', angle: -0.25, distance: 0.9 });
   controls.handle({ kind: 'joystick', angle: -0.5, distance: 0.9 });
   controls.handle({ kind: 'joystick', angle: -0.75, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 3);
+  const directions = await awaitCalls('pane.go', 3);
 
   assert.deepEqual(directions, [{ direction: 'up' }, { direction: 'left' }, { direction: 'down' }]);
 });
@@ -566,9 +274,9 @@ test('a joystick nudge inside the dead zone never engages a direction', async (t
   // same-sector pair would be swallowed by the dedupe and prove nothing.
   controls.handle({ kind: 'joystick', angle: 0.25, distance: 0.2 });
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.3 });
-  const directions = await awaitCalls('pane.focus_direction', 1);
+  const directions = await awaitCalls('pane.go', 1);
 
-  await expectMethods('pane.focus_direction');
+  await expectMethods('pane.go');
   assert.deepEqual(directions, [{ direction: 'right' }]);
 });
 
@@ -576,13 +284,13 @@ test('releasing through the inner ring re-arms the same direction', async (t) =>
   const { controls, awaitCalls } = await pad(t);
 
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  await awaitCalls('pane.focus_direction', 1);
+  await awaitCalls('pane.go', 1);
 
   // Falling below the release ring clears the sector, so pushing back to the
   // very same direction has to fire again rather than being deduped.
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.05 });
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 2);
+  const directions = await awaitCalls('pane.go', 2);
 
   assert.deepEqual(directions, [{ direction: 'right' }, { direction: 'right' }]);
 });
@@ -593,7 +301,7 @@ test('a push of exactly the engage distance counts as engaged', async (t) => {
   // Exactly ENGAGE_DISTANCE: the guard is `< ENGAGE`, so this must act. Were it
   // `<=`, the push would be swallowed and nothing would ever fire.
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.25 });
-  const directions = await awaitCalls('pane.focus_direction', 1);
+  const directions = await awaitCalls('pane.go', 1);
 
   assert.deepEqual(directions, [{ direction: 'right' }]);
 });
@@ -602,13 +310,13 @@ test('a fall to exactly the release distance counts as released', async (t) => {
   const { controls, awaitCalls } = await pad(t);
 
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  await awaitCalls('pane.focus_direction', 1);
+  await awaitCalls('pane.go', 1);
 
   // Exactly RELEASE_DISTANCE: the guard is `<= RELEASE`, so the sector clears
   // and the same direction re-arms. Were it `<`, the dedupe would swallow it.
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.1 });
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 2);
+  const directions = await awaitCalls('pane.go', 2);
 
   assert.deepEqual(directions, [{ direction: 'right' }, { direction: 'right' }]);
 });
@@ -617,16 +325,16 @@ test('a held joystick keeps its sector without falling through the release ring'
   const { controls, awaitCalls, expectMethods } = await pad(t);
 
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  await awaitCalls('pane.focus_direction', 1);
+  await awaitCalls('pane.go', 1);
 
   // Above the release ring but below engage: still held, so no re-fire. The
   // opposite sector then fires, and is the receipt that it never did.
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.15 });
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
   controls.handle({ kind: 'joystick', angle: 0.5, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 2);
+  const directions = await awaitCalls('pane.go', 2);
 
-  await expectMethods('pane.focus_direction', 'pane.focus_direction');
+  await expectMethods('pane.go', 'pane.go');
   assert.deepEqual(directions, [{ direction: 'right' }, { direction: 'left' }]);
 });
 
@@ -634,15 +342,15 @@ test('changing dial mode does not replay a held joystick position', async (t) =>
   const { controls, awaitCalls, expectMethods } = await pad(t);
 
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  await awaitCalls('pane.focus_direction', 1);
+  await awaitCalls('pane.go', 1);
 
   controls.handle({ kind: 'dial', action: 'click' });
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  await expectMethods('pane.focus_direction');
+  await expectMethods('pane.go');
 
   controls.handle({ kind: 'joystick', angle: 0, distance: 0 });
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 2);
+  const directions = await awaitCalls('pane.go', 2);
   assert.deepEqual(directions, [{ direction: 'right' }, { direction: 'right' }]);
 });
 
@@ -650,33 +358,31 @@ test('consumed joystick reports keep navigation aligned across ownership changes
   const { controls, awaitCalls, expectMethods } = await pad(t);
 
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  await awaitCalls('pane.focus_direction', 1);
+  await awaitCalls('pane.go', 1);
 
   // The layer owns this push left. Giving it back while held must not move a pane.
   controls.handle({ kind: 'joystick', angle: 0.5, distance: 0.9 }, true);
   controls.handle({ kind: 'joystick', angle: 0.5, distance: 0.9 });
-  await expectMethods('pane.focus_direction');
+  await expectMethods('pane.go');
 
   // A release while owned must still re-arm navigation for a genuinely new push.
   controls.handle({ kind: 'joystick', angle: 0.5, distance: 0 }, true);
   controls.handle({ kind: 'joystick', angle: 0.5, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 2);
-  await expectMethods('pane.focus_direction', 'pane.focus_direction');
+  const directions = await awaitCalls('pane.go', 2);
+  await expectMethods('pane.go', 'pane.go');
   assert.deepEqual(directions, [{ direction: 'right' }, { direction: 'left' }]);
 });
 
 test('a joystick direction mapped away from pane focus is ignored', async (t) => {
-  const { controls, awaitCalls, expectMethods } = await pad(
-    t,
-    {},
-    { controls: { joystick: { ...DEFAULT_CONFIG.controls.joystick, up: 'none' } } },
-  );
+  const { controls, awaitCalls, expectMethods } = await pad(t, [], {
+    controls: { joystick: { ...DEFAULT_CONFIG.controls.joystick, up: 'none' } },
+  });
 
   controls.handle({ kind: 'joystick', angle: 0.75, distance: 0.9 });
   controls.handle({ kind: 'joystick', angle: 0, distance: 0.9 });
-  const directions = await awaitCalls('pane.focus_direction', 1);
+  const directions = await awaitCalls('pane.go', 1);
 
-  await expectMethods('pane.focus_direction');
+  await expectMethods('pane.go');
   assert.deepEqual(directions, [{ direction: 'right' }]);
 });
 
@@ -691,7 +397,7 @@ test('a store that throws is contained rather than crashing the pad', async (t) 
     warn: (message: string) => void warnings.push(message),
     error: () => {},
   };
-  const { store, controls, expectMethods } = await pad(t, {}, { log });
+  const { store, controls, expectMethods } = await pad(t, [], { log });
   // One method of a real Store replaced, to reach the synchronous catch in
   // handle() -- the net that stops a bad pad event taking the daemon down.
   store.agentForSlot = () => {
@@ -702,23 +408,4 @@ test('a store that throws is contained rather than crashing the pad', async (t) 
 
   assert.deepEqual(warnings, ['pad control failed']);
   await expectMethods();
-});
-
-test('a failing herdr call is warned about, not retried', async (t) => {
-  const warnings: string[] = [];
-  const log: Logger = {
-    info: () => {},
-    warn: (message: string) => void warnings.push(message),
-    error: () => {},
-  };
-  const { fake, controls, expectMethods } = await pad(
-    t,
-    { failMethods: ['workspace.list'] },
-    { log },
-  );
-
-  controls.handle({ kind: 'dial', action: 'clockwise' });
-  await fake.waitFor(() => warnings.includes('workspace navigation failed'));
-
-  await expectMethods('workspace.list');
 });
