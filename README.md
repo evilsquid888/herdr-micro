@@ -32,14 +32,14 @@ should work and is not tested yet.
 | `ACT10` / `ACT11` | Whatever your first layer has on the wide key, such as dictation |
 | `ACT12` | Enter |
 | Dial | Turn to move through spaces or agents; click to change which |
-| Joystick | Move between panes |
+| Joystick | Move between the panes of a split tab |
 
 | Key light | Meaning |
 | --- | --- |
 | Amber, steady | Needs you: blocked, or stopped on an error |
 | Blue, breathing | Working |
 | Green, steady | Finished, and you have not looked yet |
-| Dim | Idle |
+| Dim white | Idle |
 | Off | No agent |
 
 These are the statuses the Herdr app shows, by the same rule.
@@ -66,7 +66,8 @@ npm start
 nothing else. It refuses to replace a layer that has keys on it unless given
 `--force`, saves a backup under `~/.local/state/herdr-micro/keymap-backups`, and
 reads the result back. `npm run setup -- --restore <backup> --write` undoes it.
-The pad has to be on that layer for the lights and keys to work.
+The pad has to be on that layer: on any other, every key stays dark while this
+runs.
 
 ## The harness layer
 
@@ -189,7 +190,7 @@ default rather than rejecting the rest of the file. These are the defaults:
 
 ```toml
 [colors]
-idle = "#302820"
+idle = "#FFFFFF"
 working = "#1E5AA8"
 done = "#1E8A3C"
 blocked = "#C87A0A"

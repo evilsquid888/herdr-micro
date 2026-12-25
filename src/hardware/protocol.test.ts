@@ -261,7 +261,7 @@ test('lighting maps empty, blocked, and working slots', () => {
 
 test('lighting dims idle and borrows the idle colour for unknown', () => {
   const idle = lightingForStatus(0, 'idle', DEFAULT_CONFIG.colors);
-  assert.deepEqual(idle, { id: 0, color: 0x302820, brightness: 0.25, effect: 1, speed: 0 });
+  assert.deepEqual(idle, { id: 0, color: 0xffffff, brightness: 0.25, effect: 1, speed: 0 });
   // An agent whose status has not settled yet must look like an idle one
   // rather than announcing itself.
   assert.deepEqual(lightingForStatus(0, 'unknown', DEFAULT_CONFIG.colors), idle);

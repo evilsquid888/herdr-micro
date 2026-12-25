@@ -69,7 +69,7 @@ export type Config = {
 
 export const DEFAULT_CONFIG: Config = Object.freeze<Config>({
   colors: {
-    idle: '#302820',
+    idle: '#FFFFFF',
     working: '#1E5AA8',
     done: '#1E8A3C',
     blocked: '#C87A0A',
