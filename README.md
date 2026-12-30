@@ -66,12 +66,14 @@ Press the dial down to change mode. The glow around the pad shows which one.
 
 ## Set up
 
-You need Node 22 or later, the Herdr app, and the pad on USB. **Quit the Work
+You need Node 22 or later, the Herdr app, and the pad on USB or Bluetooth.
+USB is the better choice for a pad that stays on your desk (see
+[Bluetooth](#bluetooth)). **Quit the Work
 Louder Input app first and keep it closed**, tray icon included: it and this
 would fight over the lights.
 
 ```sh
-git clone -b herdr-core https://github.com/evilsquid888/herdr-micro
+git clone https://github.com/evilsquid888/herdr-micro
 cd herdr-micro
 npm ci --ignore-scripts
 npm run build
@@ -88,6 +90,18 @@ undo it:
 ```sh
 npm run setup -- --restore <backup> --write
 ```
+
+## Bluetooth
+
+Pair the pad in your system's Bluetooth settings and unplug the cable; the
+bridge finds it by itself. Both pads have connected this way on Windows.
+
+On battery the pads put themselves to sleep to save power:
+
+- The Creator Micro 2 stays connected but its lights go out until you press a
+  key. With its automatic sleep on, that can be after less than a minute.
+- The Codex Micro drops the connection. Press a key to wake it, and the bridge
+  reconnects within a few seconds.
 
 ## Cheat sheet
 
